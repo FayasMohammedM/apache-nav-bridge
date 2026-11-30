@@ -15,6 +15,7 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -52,7 +53,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView txtRpmValue;
 
     private LinearLayout navCard;
-    private TextView txtNavArrow;
+    private ImageView imgNavArrow;
     private TextView txtNavDistance;
     private TextView txtNavInstruction;
     private TextView txtNavOpcodeTag;
@@ -145,7 +146,7 @@ public class MainActivity extends AppCompatActivity {
                         ? String.format(Locale.US, "%.1f km", navDist / 1000.0)
                         : (navDist + " m"));
                 txtNavInstruction.setText(navInstr != null ? navInstr : "Navigating");
-                txtNavArrow.setText(arrowGlyphForOpcode(navOp));
+                imgNavArrow.setImageResource(arrowDrawableForOpcode(navOp));
                 txtNavOpcodeTag.setText(String.format("0x%02X", navOp));
 
                 float progress = 0f;
@@ -161,7 +162,7 @@ public class MainActivity extends AppCompatActivity {
             } else {
                 txtNavDistance.setText("Idle");
                 txtNavInstruction.setText("Start Google Maps to mirror turns");
-                txtNavArrow.setText("↑");
+                imgNavArrow.setImageResource(R.drawable.ic_turn_straight);
                 txtNavOpcodeTag.setText("--");
                 routeProgressView.setProgress(0f);
                 txtRouteDone.setText("0.0 km done");
@@ -213,7 +214,7 @@ public class MainActivity extends AppCompatActivity {
         txtRpmValue = findViewById(R.id.txtRpmValue);
 
         navCard = findViewById(R.id.navCard);
-        txtNavArrow = findViewById(R.id.txtNavArrow);
+        imgNavArrow = findViewById(R.id.imgNavArrow);
         txtNavDistance = findViewById(R.id.txtNavDistance);
         txtNavInstruction = findViewById(R.id.txtNavInstruction);
         txtNavOpcodeTag = findViewById(R.id.txtNavOpcodeTag);
@@ -393,25 +394,28 @@ public class MainActivity extends AppCompatActivity {
         txtOpcodeValue.setText(String.format("0x%02X (%d)", currentTestOpcode, currentTestOpcode));
     }
 
-    private String arrowGlyphForOpcode(int opcode) {
+    private int arrowDrawableForOpcode(int opcode) {
+        if (opcode >= 65 && opcode <= 71) {
+            return R.drawable.ic_turn_roundabout;
+        }
         switch (opcode) {
             case 0x00:
             case 0x01:
-                return "↰";
+                return R.drawable.ic_turn_left;
             case 0x02:
-                return "↖";
+                return R.drawable.ic_turn_slight_left;
             case 0x03:
             case 0x04:
-                return "↱";
+                return R.drawable.ic_turn_right;
             case 0x05:
-                return "↗";
+                return R.drawable.ic_turn_slight_right;
             case 0x06:
             case 41:
-                return "↺";
+                return R.drawable.ic_turn_uturn;
             case 0x08:
-                return "⚑";
+                return R.drawable.ic_turn_arrive;
             default:
-                return "↑";
+                return R.drawable.ic_turn_straight;
         }
     }
 

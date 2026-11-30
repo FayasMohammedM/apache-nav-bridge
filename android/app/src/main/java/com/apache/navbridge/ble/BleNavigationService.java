@@ -47,6 +47,25 @@ public class BleNavigationService extends Service {
     private static final int NOTIFICATION_ID = 1001;
 
     public static final String TARGET_MAC = "C0:63:80:0A:A9:3A";
+    private static final String PREFS_NAME = "apache_nav_prefs";
+    private static final String KEY_BIKE_MAC = "bike_mac";
+
+    public static String getTargetMac(Context ctx) {
+        return ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_BIKE_MAC, TARGET_MAC);
+    }
+
+    public static void setTargetMac(Context ctx, String mac) {
+        if (mac == null || mac.trim().isEmpty()) {
+            return;
+        }
+        ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_BIKE_MAC, mac.trim().toUpperCase())
+                .apply();
+    }
     public static final UUID TVS_SERVICE_UUID = UUID.fromString("5456534d-5647-5341-5342-454e544f5251");
     public static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
@@ -242,8 +261,9 @@ public class BleNavigationService extends Service {
             return;
         }
 
-        BluetoothDevice device = adapter.getRemoteDevice(TARGET_MAC);
-        updateStatus(false, "Connecting to " + TARGET_MAC + "...", lastHex);
+        String targetMac = getTargetMac(this);
+        BluetoothDevice device = adapter.getRemoteDevice(targetMac);
+        updateStatus(false, "Connecting to " + targetMac + "...", lastHex);
         bluetoothGatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
         if (bluetoothGatt == null) {
             scheduleReconnect();

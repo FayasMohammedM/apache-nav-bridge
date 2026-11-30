@@ -133,16 +133,14 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:id="@+id/txtNavArrow"
+                <ImageView
+                    android:id="@+id/imgNavArrow"
                     android:layout_width="54dp"
                     android:layout_height="54dp"
                     android:background="@drawable/bg_tile"
-                    android:gravity="center"
-                    android:text="↑"
-                    android:textColor="@color/text_primary"
-                    android:textSize="28sp"
-                    android:textStyle="bold" />
+                    android:contentDescription="Turn direction"
+                    android:padding="12dp"
+                    android:src="@drawable/ic_turn_straight" />
 
                 <LinearLayout
                     android:layout_width="0dp"

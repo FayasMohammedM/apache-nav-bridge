@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- TVS Racing Red outer arc / chevron -->
+    <path
+        android:fillColor="#E11D48"
+        android:pathData="M54,22 A32,32 0 1,1 22,54 L28,54 A26,26 0 1,0 54,28 Z" />
+    <!-- Crisp white turn-right navigation arrow -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M60,38 L74,50 L60,62 L60,54 L46,54 L46,72 L38,72 L38,46 L60,46 Z" />
+</vector>
