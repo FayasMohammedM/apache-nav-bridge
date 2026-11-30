@@ -18,12 +18,14 @@ public final class ManualSearchEngine {
         public final int page;
         public final String section;
         public final String snippet;
+        public final String fullText;
         public final double score;
 
-        public SearchResult(int page, String section, String snippet, double score) {
+        public SearchResult(int page, String section, String snippet, String fullText, double score) {
             this.page = page;
             this.section = section;
             this.snippet = snippet;
+            this.fullText = fullText;
             this.score = score;
         }
     }
@@ -99,6 +101,7 @@ public final class ManualSearchEngine {
                         chunk.page,
                         chunk.section,
                         buildSnippet(chunk.text, qTokens),
+                        chunk.text,
                         score
                 ));
             }

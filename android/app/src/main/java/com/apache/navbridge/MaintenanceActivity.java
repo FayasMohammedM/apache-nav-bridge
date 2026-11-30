@@ -286,7 +286,7 @@ public class MaintenanceActivity extends AppCompatActivity {
             card.setLayoutParams(lp);
 
             TextView header = new TextView(this);
-            header.setText("Page " + r.page + " · " + r.section);
+            header.setText("Page " + r.page + " · " + r.section + "   ▼");
             header.setTextColor(ContextCompat.getColor(this, R.color.accent_red));
             header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             header.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -296,6 +296,13 @@ public class MaintenanceActivity extends AppCompatActivity {
             body.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             body.setPadding(0, dp(4), 0, 0);
+
+            final boolean[] expanded = new boolean[]{false};
+            card.setOnClickListener(v -> {
+                expanded[0] = !expanded[0];
+                body.setText(expanded[0] ? r.fullText : r.snippet);
+                header.setText("Page " + r.page + " · " + r.section + (expanded[0] ? "   ▲" : "   ▼"));
+            });
 
             card.addView(header);
             card.addView(body);
