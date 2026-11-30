@@ -8,6 +8,8 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
@@ -23,23 +25,44 @@ import androidx.core.content.ContextCompat;
 
 import com.apache.navbridge.ble.BleNavigationService;
 import com.apache.navbridge.protocol.ManeuverType;
+import com.apache.navbridge.ui.RouteProgressView;
+import com.apache.navbridge.ui.ShiftLightView;
+import com.apache.navbridge.ui.SpeedGaugeView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Ride-focused control panel for Apache Nav Bridge.
  */
 public class MainActivity extends AppCompatActivity {
 
+    private static final long ARRIVAL_AUTO_DISMISS_MS = 60_000L;
+
     private TextView txtStatusPill;
     private TextView txtBleStatus;
+    private ShiftLightView shiftLightView;
+    private SpeedGaugeView speedGaugeView;
+    private TextView txtGearBadge;
+    private TextView txtRpmValue;
+
+    private LinearLayout navCard;
     private TextView txtNavArrow;
     private TextView txtNavDistance;
     private TextView txtNavInstruction;
     private TextView txtNavOpcodeTag;
-    private TextView txtTileGear;
-    private TextView txtTileSpeed;
+    private RouteProgressView routeProgressView;
+    private TextView txtRouteDone;
+    private TextView txtRouteEta;
+
+    private LinearLayout arrivalCard;
+    private TextView txtSummaryDist;
+    private TextView txtSummaryTime;
+    private TextView txtSummaryAvg;
+    private TextView txtSummaryTop;
+
+    private View[] fuelSegments;
     private TextView txtTileBatt;
     private TextView txtTileTemp;
     private TextView txtLastHex;
@@ -51,6 +74,8 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean isConnected = false;
     private int currentTestOpcode = ManeuverType.RIGHT.getOpcode();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable dismissArrivalRunnable = this::hideArrivalCard;
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
@@ -71,9 +96,19 @@ public class MainActivity extends AppCompatActivity {
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (!BleNavigationService.ACTION_STATUS_UPDATE.equals(intent.getAction())) {
+            String action = intent.getAction();
+            if (BleNavigationService.ACTION_RIDE_ARRIVED.equals(action)) {
+                int distM = intent.getIntExtra(BleNavigationService.EXTRA_SUMMARY_DIST_M, 0);
+                long timeSec = intent.getLongExtra(BleNavigationService.EXTRA_SUMMARY_TIME_SEC, 0L);
+                int avgSpd = intent.getIntExtra(BleNavigationService.EXTRA_SUMMARY_AVG_SPD, 0);
+                int topSpd = intent.getIntExtra(BleNavigationService.EXTRA_SUMMARY_TOP_SPD, 0);
+                showArrivalCard(distM, timeSec, avgSpd, topSpd);
                 return;
             }
+            if (!BleNavigationService.ACTION_STATUS_UPDATE.equals(action)) {
+                return;
+            }
+
             isConnected = intent.getBooleanExtra(BleNavigationService.EXTRA_IS_CONNECTED, false);
             String state = intent.getStringExtra(BleNavigationService.EXTRA_STATE_TEXT);
             String hex = intent.getStringExtra(BleNavigationService.EXTRA_LAST_HEX);
@@ -90,35 +125,65 @@ public class MainActivity extends AppCompatActivity {
                     isConnected ? R.color.pill_bg : R.color.accent_red
             ));
 
-            // Hero nav card
+            // Hero nav card & route progress
             String navInstr = intent.getStringExtra(BleNavigationService.EXTRA_NAV_INSTRUCTION);
             int navDist = intent.getIntExtra(BleNavigationService.EXTRA_NAV_DIST_M, -1);
+            int navTotal = intent.getIntExtra(BleNavigationService.EXTRA_NAV_TOTAL_M, 0);
+            int routeStart = intent.getIntExtra(BleNavigationService.EXTRA_ROUTE_START_M, 0);
+            String etaText = intent.getStringExtra(BleNavigationService.EXTRA_NAV_ETA_TEXT);
             int navOp = intent.getIntExtra(BleNavigationService.EXTRA_NAV_OPCODE, -1);
+
             if (navDist >= 0) {
-                txtNavDistance.setText(navDist + " m");
+                hideArrivalCard();
+                txtNavDistance.setText(navDist >= 1000
+                        ? String.format(Locale.US, "%.1f km", navDist / 1000.0)
+                        : (navDist + " m"));
                 txtNavInstruction.setText(navInstr != null ? navInstr : "Navigating");
                 txtNavArrow.setText(arrowGlyphForOpcode(navOp));
                 txtNavOpcodeTag.setText(String.format("0x%02X", navOp));
+
+                float progress = 0f;
+                double doneKm = 0.0;
+                if (routeStart > 0) {
+                    int remaining = Math.max(0, Math.min(routeStart, navTotal));
+                    progress = 1f - (remaining / (float) routeStart);
+                    doneKm = (routeStart - remaining) / 1000.0;
+                }
+                routeProgressView.setProgress(progress);
+                txtRouteDone.setText(String.format(Locale.US, "%.1f km done", doneKm));
+                txtRouteEta.setText(etaText != null && !etaText.isEmpty() ? ("ETA " + etaText) : "ETA --");
             } else {
                 txtNavDistance.setText("Idle");
                 txtNavInstruction.setText("Start Google Maps to mirror turns");
                 txtNavArrow.setText("↑");
                 txtNavOpcodeTag.setText("--");
+                routeProgressView.setProgress(0f);
+                txtRouteDone.setText("0.0 km done");
+                txtRouteEta.setText("ETA --");
             }
 
-            // Telemetry tiles
+            // Speed gauge, shift light, gear, RPM, fuel, batt, temp
             if (isConnected) {
                 int gear = intent.getIntExtra(BleNavigationService.EXTRA_GEAR, 0);
                 int speed = intent.getIntExtra(BleNavigationService.EXTRA_SPEED, 0);
+                int rpm = intent.getIntExtra(BleNavigationService.EXTRA_RPM, 0);
+                int fuelBars = intent.getIntExtra(BleNavigationService.EXTRA_FUEL_BARS, 0);
                 double batt = intent.getDoubleExtra(BleNavigationService.EXTRA_BATT_V, 0.0);
                 int temp = intent.getIntExtra(BleNavigationService.EXTRA_TEMP_C, 0);
-                txtTileGear.setText(gear == 0 ? "N" : String.valueOf(gear));
-                txtTileSpeed.setText(speed + " km/h");
-                txtTileBatt.setText(batt > 0 ? String.format("%.1fV", batt) : "--");
+
+                speedGaugeView.setSpeed(speed);
+                shiftLightView.setRpm(rpm);
+                txtGearBadge.setText(gear == 0 ? "N" : String.valueOf(gear));
+                txtRpmValue.setText(String.format(Locale.US, "%.1fk", rpm / 1000.0));
+                updateFuelBars(fuelBars);
+                txtTileBatt.setText(batt > 0 ? String.format(Locale.US, "%.1fV", batt) : "--");
                 txtTileTemp.setText(temp != 0 ? (temp + "°C") : "--");
             } else {
-                txtTileGear.setText("--");
-                txtTileSpeed.setText("--");
+                speedGaugeView.setSpeed(0);
+                shiftLightView.setRpm(0);
+                txtGearBadge.setText("N");
+                txtRpmValue.setText("0.0k");
+                updateFuelBars(0);
                 txtTileBatt.setText("--");
                 txtTileTemp.setText("--");
             }
@@ -136,12 +201,32 @@ public class MainActivity extends AppCompatActivity {
 
         txtStatusPill = findViewById(R.id.txtStatusPill);
         txtBleStatus = findViewById(R.id.txtBleStatus);
+        shiftLightView = findViewById(R.id.shiftLightView);
+        speedGaugeView = findViewById(R.id.speedGaugeView);
+        txtGearBadge = findViewById(R.id.txtGearBadge);
+        txtRpmValue = findViewById(R.id.txtRpmValue);
+
+        navCard = findViewById(R.id.navCard);
         txtNavArrow = findViewById(R.id.txtNavArrow);
         txtNavDistance = findViewById(R.id.txtNavDistance);
         txtNavInstruction = findViewById(R.id.txtNavInstruction);
         txtNavOpcodeTag = findViewById(R.id.txtNavOpcodeTag);
-        txtTileGear = findViewById(R.id.txtTileGear);
-        txtTileSpeed = findViewById(R.id.txtTileSpeed);
+        routeProgressView = findViewById(R.id.routeProgressView);
+        txtRouteDone = findViewById(R.id.txtRouteDone);
+        txtRouteEta = findViewById(R.id.txtRouteEta);
+
+        arrivalCard = findViewById(R.id.arrivalCard);
+        txtSummaryDist = findViewById(R.id.txtSummaryDist);
+        txtSummaryTime = findViewById(R.id.txtSummaryTime);
+        txtSummaryAvg = findViewById(R.id.txtSummaryAvg);
+        txtSummaryTop = findViewById(R.id.txtSummaryTop);
+
+        fuelSegments = new View[]{
+                findViewById(R.id.fuelSeg1),
+                findViewById(R.id.fuelSeg2),
+                findViewById(R.id.fuelSeg3),
+                findViewById(R.id.fuelSeg4)
+        };
         txtTileBatt = findViewById(R.id.txtTileBatt);
         txtTileTemp = findViewById(R.id.txtTileTemp);
         txtLastHex = findViewById(R.id.txtLastHex);
@@ -156,6 +241,9 @@ public class MainActivity extends AppCompatActivity {
         Button btnOpcodeMinus = findViewById(R.id.btnOpcodeMinus);
         Button btnOpcodePlus = findViewById(R.id.btnOpcodePlus);
         Button btnSendOpcode = findViewById(R.id.btnSendOpcode);
+
+        findViewById(R.id.rootScroll).setOnClickListener(v -> hideArrivalCard());
+        arrivalCard.setOnClickListener(v -> hideArrivalCard());
 
         btnConnectToggle.setOnClickListener(v -> {
             if (isConnected) {
@@ -210,7 +298,9 @@ public class MainActivity extends AppCompatActivity {
                 listenerEnabled ? R.color.accent_green : R.color.accent_amber
         ));
 
-        IntentFilter filter = new IntentFilter(BleNavigationService.ACTION_STATUS_UPDATE);
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(BleNavigationService.ACTION_STATUS_UPDATE);
+        filter.addAction(BleNavigationService.ACTION_RIDE_ARRIVED);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(statusReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
@@ -222,6 +312,43 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         unregisterReceiver(statusReceiver);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        uiHandler.removeCallbacks(dismissArrivalRunnable);
+        super.onDestroy();
+    }
+
+    private void showArrivalCard(int distMeters, long timeSec, int avgSpeed, int topSpeed) {
+        txtSummaryDist.setText(String.format(Locale.US, "%.1f km", distMeters / 1000.0));
+        long mins = timeSec / 60;
+        long secs = timeSec % 60;
+        txtSummaryTime.setText(mins > 0 ? (mins + "m " + secs + "s") : (secs + "s"));
+        txtSummaryAvg.setText(avgSpeed + " km/h");
+        txtSummaryTop.setText(topSpeed + " km/h");
+
+        navCard.setVisibility(View.GONE);
+        arrivalCard.setVisibility(View.VISIBLE);
+        uiHandler.removeCallbacks(dismissArrivalRunnable);
+        uiHandler.postDelayed(dismissArrivalRunnable, ARRIVAL_AUTO_DISMISS_MS);
+    }
+
+    private void hideArrivalCard() {
+        uiHandler.removeCallbacks(dismissArrivalRunnable);
+        if (arrivalCard.getVisibility() == View.VISIBLE) {
+            arrivalCard.setVisibility(View.GONE);
+            navCard.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void updateFuelBars(int fuelBars) {
+        int lit = Math.max(0, Math.min(4, fuelBars));
+        int green = ContextCompat.getColor(this, R.color.accent_green);
+        int unlit = ContextCompat.getColor(this, R.color.border_subtle);
+        for (int i = 0; i < fuelSegments.length; i++) {
+            fuelSegments[i].setBackgroundColor(i < lit ? green : unlit);
+        }
     }
 
     private void updateOpcodeLabel() {

@@ -68,12 +68,22 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_TELEMETRY_TEXT = "telemetry_text";
     public static final String EXTRA_NAV_INSTRUCTION = "nav_instruction";
     public static final String EXTRA_NAV_DIST_M = "nav_dist_m";
+    public static final String EXTRA_NAV_TOTAL_M = "nav_total_m";
+    public static final String EXTRA_ROUTE_START_M = "route_start_m";
+    public static final String EXTRA_NAV_ETA_TEXT = "nav_eta_text";
     public static final String EXTRA_NAV_OPCODE = "nav_opcode";
     public static final String EXTRA_SPEED = "speed";
+    public static final String EXTRA_RPM = "rpm";
+    public static final String EXTRA_FUEL_BARS = "fuel_bars";
     public static final String EXTRA_GEAR = "gear";
     public static final String EXTRA_BATT_V = "batt_v";
     public static final String EXTRA_TEMP_C = "temp_c";
     public static final String EXTRA_IS_CONNECTED = "is_connected";
+    public static final String ACTION_RIDE_ARRIVED = "com.apache.navbridge.RIDE_ARRIVED";
+    public static final String EXTRA_SUMMARY_DIST_M = "summary_dist_m";
+    public static final String EXTRA_SUMMARY_TIME_SEC = "summary_time_sec";
+    public static final String EXTRA_SUMMARY_AVG_SPD = "summary_avg_spd";
+    public static final String EXTRA_SUMMARY_TOP_SPD = "summary_top_spd";
 
     private static final long HEARTBEAT_INTERVAL_MS = 2000L;
     private static final long SECONDARY_SYNC_DELAY_MS = 150L;
@@ -94,9 +104,33 @@ public class BleNavigationService extends Service {
     private String lastHex = "-";
     private String lastNavInstruction = "No active route";
     private int lastNavDistM = -1;
+    private int lastNavTotalM = 0;
+    private int routeStartMeters = 0;
+    private String lastNavEtaText = "";
     private int lastNavOpcode = -1;
 
+    private boolean routeActive = false;
+    private long routeStartTimeMs = 0L;
+    private long speedSamplesSum = 0L;
+    private int speedSamplesCount = 0;
+    private int topSpeedKmh = 0;
+
     private final Runnable reconnectRunnable = this::connectToBike;
+
+    private final Runnable speedSamplerRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (routeActive) {
+                int spd = Math.max(0, telemetry.speedKmh);
+                speedSamplesSum += spd;
+                speedSamplesCount++;
+                if (spd > topSpeedKmh) {
+                    topSpeedKmh = spd;
+                }
+                handler.postDelayed(this, 1000L);
+            }
+        }
+    };
 
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
@@ -144,7 +178,8 @@ public class BleNavigationService extends Service {
                     int etaMin = intent.getIntExtra(EXTRA_ETA_MINUTES, 0);
                     int total = intent.getIntExtra(EXTRA_TOTAL_METERS, dist);
                     int opcode = intent.getIntExtra(EXTRA_ARROW_OPCODE, 0x03);
-                    sendNavigationFrames(instruction, dist, etaMin, total, opcode);
+                    String etaText = intent.getStringExtra(EXTRA_ETA_TEXT);
+                    sendNavigationFrames(instruction, dist, etaMin, total, opcode, etaText);
                     break;
                 case ACTION_CLEAR_NAV:
                     sendClearNavFrame();
@@ -179,6 +214,7 @@ public class BleNavigationService extends Service {
     @SuppressLint("MissingPermission")
     private void disconnectFromBike() {
         handler.removeCallbacks(heartbeatRunnable);
+        handler.removeCallbacks(speedSamplerRunnable);
         releaseWakeLock();
         writeQueue.clear();
         gattBusy = false;
@@ -198,10 +234,26 @@ public class BleNavigationService extends Service {
             int distanceMeters,
             int etaMinutes,
             int totalMeters,
-            int arrowOpcode
+            int arrowOpcode,
+            String etaText
     ) {
+        if (!routeActive) {
+            routeActive = true;
+            routeStartMeters = Math.max(totalMeters, distanceMeters);
+            routeStartTimeMs = System.currentTimeMillis();
+            speedSamplesSum = 0L;
+            speedSamplesCount = 0;
+            topSpeedKmh = 0;
+            handler.removeCallbacks(speedSamplerRunnable);
+            handler.post(speedSamplerRunnable);
+        } else if (routeStartMeters <= 0 && totalMeters > 0) {
+            routeStartMeters = totalMeters;
+        }
+
         lastNavInstruction = (instruction != null && !instruction.isEmpty()) ? instruction : "Navigating";
         lastNavDistM = distanceMeters;
+        lastNavTotalM = totalMeters;
+        lastNavEtaText = etaText != null ? etaText : "";
         lastNavOpcode = arrowOpcode;
         byte[] metrics = TvsPacketEncoder.encodeNavMetrics(distanceMeters, etaMinutes, totalMeters, arrowOpcode, 0x01);
         byte[] text = TvsPacketEncoder.encodeNavText(instruction);
@@ -214,15 +266,37 @@ public class BleNavigationService extends Service {
     }
 
     private void sendClearNavFrame() {
+        boolean wasActive = routeActive;
+        int summaryDist = Math.max(0, routeStartMeters);
+        long summaryTimeSec = wasActive ? Math.max(1L, (System.currentTimeMillis() - routeStartTimeMs) / 1000L) : 0L;
+        int summaryAvg = (speedSamplesCount > 0) ? Math.round(speedSamplesSum / (float) speedSamplesCount) : 0;
+        int summaryTop = topSpeedKmh;
+
+        routeActive = false;
+        handler.removeCallbacks(speedSamplerRunnable);
+        routeStartMeters = 0;
         lastNavInstruction = "No active route";
         lastNavDistM = -1;
+        lastNavTotalM = 0;
+        lastNavEtaText = "";
         lastNavOpcode = -1;
+
         byte[] clear = TvsPacketEncoder.encodeClearNav();
         lastHex = TvsPacketEncoder.bytesToHex(clear);
         if (isConnected && writeChar != null) {
             enqueueWrite(clear);
         }
         updateStatus(isConnected, lastStateText, lastHex);
+
+        if (wasActive) {
+            Intent arrived = new Intent(ACTION_RIDE_ARRIVED);
+            arrived.setPackage(getPackageName());
+            arrived.putExtra(EXTRA_SUMMARY_DIST_M, summaryDist);
+            arrived.putExtra(EXTRA_SUMMARY_TIME_SEC, summaryTimeSec);
+            arrived.putExtra(EXTRA_SUMMARY_AVG_SPD, summaryAvg);
+            arrived.putExtra(EXTRA_SUMMARY_TOP_SPD, summaryTop);
+            sendBroadcast(arrived);
+        }
     }
 
     private void enqueueWrite(byte[] payload) {
@@ -436,8 +510,13 @@ public class BleNavigationService extends Service {
         bc.putExtra(EXTRA_TELEMETRY_TEXT, telemetry.formatSummary());
         bc.putExtra(EXTRA_NAV_INSTRUCTION, lastNavInstruction);
         bc.putExtra(EXTRA_NAV_DIST_M, lastNavDistM);
+        bc.putExtra(EXTRA_NAV_TOTAL_M, lastNavTotalM);
+        bc.putExtra(EXTRA_ROUTE_START_M, routeStartMeters);
+        bc.putExtra(EXTRA_NAV_ETA_TEXT, lastNavEtaText);
         bc.putExtra(EXTRA_NAV_OPCODE, lastNavOpcode);
         bc.putExtra(EXTRA_SPEED, telemetry.speedKmh);
+        bc.putExtra(EXTRA_RPM, telemetry.rpm);
+        bc.putExtra(EXTRA_FUEL_BARS, telemetry.fuelBars);
         bc.putExtra(EXTRA_GEAR, telemetry.gear);
         bc.putExtra(EXTRA_BATT_V, telemetry.batteryVolts);
         bc.putExtra(EXTRA_TEMP_C, telemetry.engineTempC);

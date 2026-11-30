@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark theme palette -->
+    <color name="bg_root">#0D1117</color>
+    <color name="bg_card">#161B22</color>
+    <color name="bg_tile">#0F141B</color>
+    <color name="border_subtle">#262D38</color>
+    <color name="accent_red">#E11D48</color>
+    <color name="accent_green">#22C55E</color>
+    <color name="accent_amber">#F59E0B</color>
+    <color name="text_primary">#F1F5F9</color>
+    <color name="text_muted">#94A3B8</color>
+    <color name="pill_bg">#1F2937</color>
+</resources>
