@@ -5,6 +5,11 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -493,6 +498,7 @@ public class MaintenanceActivity extends AppCompatActivity {
             return;
         }
         List<ManualSearchEngine.SearchResult> results = searchEngine.search(q, 5);
+        List<String> highlightTerms = ManualSearchEngine.getHighlightTerms(q);
         txtManualStatus.setText("Found " + results.size() + " matching manual sections for \"" + q + "\":");
 
         int pad = dp(12);
@@ -509,13 +515,13 @@ public class MaintenanceActivity extends AppCompatActivity {
             card.setLayoutParams(lp);
 
             TextView header = new TextView(this);
-            header.setText("Page " + r.page + " · " + r.section + "   ▼");
+            header.setText("Manual p." + r.page + " · " + r.section + "   ▼");
             header.setTextColor(ContextCompat.getColor(this, R.color.accent_red));
             header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             header.setTypeface(null, android.graphics.Typeface.BOLD);
 
             TextView body = new TextView(this);
-            body.setText(r.snippet);
+            body.setText(highlightText(r.snippet, highlightTerms));
             body.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             body.setPadding(0, dp(4), 0, 0);
@@ -523,14 +529,37 @@ public class MaintenanceActivity extends AppCompatActivity {
             final boolean[] expanded = new boolean[]{false};
             card.setOnClickListener(v -> {
                 expanded[0] = !expanded[0];
-                body.setText(expanded[0] ? r.fullText : r.snippet);
-                header.setText("Page " + r.page + " · " + r.section + (expanded[0] ? "   ▲" : "   ▼"));
+                body.setText(highlightText(expanded[0] ? r.fullText : r.snippet, highlightTerms));
+                header.setText("Manual p." + r.page + " · " + r.section + (expanded[0] ? "   ▲" : "   ▼"));
             });
 
             card.addView(header);
             card.addView(body);
             manualResultsContainer.addView(card);
         }
+    }
+
+    private CharSequence highlightText(String text, List<String> terms) {
+        if (text == null || text.isEmpty() || terms == null || terms.isEmpty()) {
+            return text;
+        }
+        SpannableStringBuilder ssb = new SpannableStringBuilder(text);
+        String lower = text.toLowerCase(java.util.Locale.US);
+        int bgColor = ContextCompat.getColor(this, R.color.accent_red);
+        int fgColor = android.graphics.Color.WHITE;
+
+        for (String term : terms) {
+            if (term.isEmpty()) continue;
+            int idx = 0;
+            while ((idx = lower.indexOf(term, idx)) >= 0) {
+                int end = idx + term.length();
+                ssb.setSpan(new BackgroundColorSpan(bgColor), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.setSpan(new ForegroundColorSpan(fgColor), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), idx, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                idx = end;
+            }
+        }
+        return ssb;
     }
 
     private int dp(int v) {

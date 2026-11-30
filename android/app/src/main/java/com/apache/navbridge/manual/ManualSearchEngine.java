@@ -130,6 +130,42 @@ public final class ManualSearchEngine {
         return prefix + text.substring(bestPos, end).trim() + suffix;
     }
 
+    public static List<String> getHighlightTerms(String query) {
+        if (query == null || query.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        String[] raw = query.toLowerCase(Locale.US).split("[^a-z0-9]+");
+        Set<String> terms = new HashSet<>();
+        for (String r : raw) {
+            if (r.length() < 2) continue;
+            terms.add(r);
+            String norm = normalizeTerm(r);
+            terms.add(norm);
+            if ("tyre".equals(norm)) {
+                terms.add("tyre");
+                terms.add("tyres");
+                terms.add("tire");
+            } else if ("lubricate".equals(norm)) {
+                terms.add("lube");
+                terms.add("lubricate");
+                terms.add("lubrication");
+            } else if ("fuel".equals(norm)) {
+                terms.add("fuel");
+                terms.add("petrol");
+            } else if ("pressure".equals(norm)) {
+                terms.add("pressure");
+                terms.add("psi");
+            } else if ("fuse".equals(norm)) {
+                terms.add("fuse");
+                terms.add("fuses");
+            } else if ("mode".equals(norm)) {
+                terms.add("mode");
+                terms.add("modes");
+            }
+        }
+        return new ArrayList<>(terms);
+    }
+
     static List<String> tokenize(String input) {
         if (input == null || input.isEmpty()) {
             return Collections.emptyList();
