@@ -62,6 +62,17 @@ public final class TvsPacketEncoder {
     }
 
     /**
+     * The 2025 Apache RTR 160 2V LCD truncates distances under 100m to "0 0m".
+     * Clamping active turn distances (1..99m) to 100m keeps the turn prompt visible.
+     */
+    public static int clusterSafeDistance(int distanceToTurnMeters) {
+        if (distanceToTurnMeters > 0 && distanceToTurnMeters < 100) {
+            return 100;
+        }
+        return Math.max(0, distanceToTurnMeters);
+    }
+
+    /**
      * Encodes the 5A 4E idle / clear-navigation frame.
      */
     public static byte[] encodeClearNav() {

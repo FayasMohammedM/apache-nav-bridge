@@ -349,7 +349,8 @@ public class BleNavigationService extends Service {
         lastNavTotalM = totalMeters;
         lastNavEtaText = etaText != null ? etaText : "";
         lastNavOpcode = arrowOpcode;
-        byte[] metrics = TvsPacketEncoder.encodeNavMetrics(distanceMeters, etaMinutes, totalMeters, arrowOpcode, 0x01);
+        int clusterDist = TvsPacketEncoder.clusterSafeDistance(distanceMeters);
+        byte[] metrics = TvsPacketEncoder.encodeNavMetrics(clusterDist, etaMinutes, totalMeters, arrowOpcode, 0x01);
         byte[] text = TvsPacketEncoder.encodeNavText(instruction);
         lastNavMetricsFrame = metrics;
         lastNavTextFrame = text;

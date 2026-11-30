@@ -147,4 +147,13 @@ public class TvsPacketEncoderTest {
         assertEquals((byte) ('S' ^ 0xEB), sms[2]);
         assertEquals((byte) 0xFF, sms[19]);
     }
+
+    @Test
+    public void testClusterSafeDistanceClampsUnder100m() {
+        assertEquals(0, TvsPacketEncoder.clusterSafeDistance(0));
+        assertEquals(100, TvsPacketEncoder.clusterSafeDistance(30));
+        assertEquals(100, TvsPacketEncoder.clusterSafeDistance(45));
+        assertEquals(100, TvsPacketEncoder.clusterSafeDistance(100));
+        assertEquals(200, TvsPacketEncoder.clusterSafeDistance(200));
+    }
 }
