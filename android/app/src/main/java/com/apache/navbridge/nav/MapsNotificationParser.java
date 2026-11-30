@@ -86,6 +86,12 @@ public final class MapsNotificationParser {
             maneuver = fallbackManeuver != null ? fallbackManeuver : ManeuverType.STRAIGHT;
         }
 
+        // Ignore non-navigation ongoing Maps notifications (e.g. "Driving", "Searching GPS")
+        // that have no distance unless we have arrived at the destination.
+        if (distanceMeters <= 0 && totalRemainingMeters <= 0 && maneuver != ManeuverType.DESTINATION) {
+            return null;
+        }
+
         String shortInstruction = shortenInstruction(instruction, maneuver);
 
         return new NavUpdate(

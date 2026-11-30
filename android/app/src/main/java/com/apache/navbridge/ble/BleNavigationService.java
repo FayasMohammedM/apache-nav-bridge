@@ -113,6 +113,7 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_SUMMARY_TOP_SPD = "summary_top_spd";
 
     private static final long HEARTBEAT_INTERVAL_MS = 2000L;
+    private static final long NAV_REFRESH_INTERVAL_MS = 1000L;
     private static final long SECONDARY_SYNC_DELAY_MS = 150L;
     private static final long RECONNECT_DELAY_MS = 3000L;
     private static final long WRITE_TIMEOUT_MS = 2000L;
@@ -138,6 +139,8 @@ public class BleNavigationService extends Service {
     private int routeStartMeters = 0;
     private String lastNavEtaText = "";
     private int lastNavOpcode = -1;
+    private byte[] lastNavMetricsFrame;
+    private byte[] lastNavTextFrame;
 
     private boolean routeActive = false;
     private long routeStartTimeMs = 0L;
@@ -175,6 +178,20 @@ public class BleNavigationService extends Service {
                     topSpeedKmh = spd;
                 }
                 handler.postDelayed(this, 1000L);
+            }
+        }
+    };
+
+    private final Runnable navRefreshRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (routeActive && isConnected && writeChar != null
+                    && lastNavMetricsFrame != null && lastNavTextFrame != null) {
+                if (writeQueue.size() <= 4) {
+                    enqueueWrite(lastNavMetricsFrame);
+                    enqueueWrite(lastNavTextFrame);
+                }
+                handler.postDelayed(this, NAV_REFRESH_INTERVAL_MS);
             }
         }
     };
@@ -273,6 +290,7 @@ public class BleNavigationService extends Service {
     @SuppressLint("MissingPermission")
     private void disconnectFromBike() {
         handler.removeCallbacks(heartbeatRunnable);
+        handler.removeCallbacks(navRefreshRunnable);
         handler.removeCallbacks(speedSamplerRunnable);
         handler.removeCallbacks(writeTimeoutRunnable);
         releaseWakeLock();
@@ -318,11 +336,15 @@ public class BleNavigationService extends Service {
         lastNavOpcode = arrowOpcode;
         byte[] metrics = TvsPacketEncoder.encodeNavMetrics(distanceMeters, etaMinutes, totalMeters, arrowOpcode, 0x01);
         byte[] text = TvsPacketEncoder.encodeNavText(instruction);
+        lastNavMetricsFrame = metrics;
+        lastNavTextFrame = text;
         lastHex = TvsPacketEncoder.bytesToHex(metrics) + "\n" + TvsPacketEncoder.bytesToHex(text);
         if (isConnected && writeChar != null) {
             enqueueWrite(metrics);
             enqueueWrite(text);
         }
+        handler.removeCallbacks(navRefreshRunnable);
+        handler.postDelayed(navRefreshRunnable, NAV_REFRESH_INTERVAL_MS);
         updateStatus(isConnected, lastStateText, lastHex);
     }
 
@@ -335,6 +357,9 @@ public class BleNavigationService extends Service {
 
         routeActive = false;
         handler.removeCallbacks(speedSamplerRunnable);
+        handler.removeCallbacks(navRefreshRunnable);
+        lastNavMetricsFrame = null;
+        lastNavTextFrame = null;
         routeStartMeters = 0;
         lastNavInstruction = "No active route";
         lastNavDistM = -1;
@@ -433,6 +458,7 @@ public class BleNavigationService extends Service {
                         return;
                     }
                     handler.removeCallbacks(heartbeatRunnable);
+                    handler.removeCallbacks(navRefreshRunnable);
                     handler.removeCallbacks(writeTimeoutRunnable);
                     releaseWakeLock();
                     writeQueue.clear();
@@ -560,6 +586,12 @@ public class BleNavigationService extends Service {
         updateStatus(true, "Connected to TVS2305250458", lastHex);
         handler.removeCallbacks(heartbeatRunnable);
         handler.post(heartbeatRunnable);
+        if (!routeActive) {
+            enqueueWrite(TvsPacketEncoder.encodeClearNav());
+        } else if (lastNavMetricsFrame != null && lastNavTextFrame != null) {
+            handler.removeCallbacks(navRefreshRunnable);
+            handler.post(navRefreshRunnable);
+        }
     }
 
     private int getPhoneBatteryBars() {

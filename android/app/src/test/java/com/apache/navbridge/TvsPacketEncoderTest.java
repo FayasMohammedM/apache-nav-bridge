@@ -124,4 +124,10 @@ public class TvsPacketEncoderTest {
         org.junit.Assert.assertFalse(res.isEmpty());
         assertEquals(121, res.get(0).page);
     }
+
+    @Test
+    public void testNonNavZeroDistanceNotificationIgnored() {
+        NavUpdate ignored = MapsNotificationParser.parse("Searching for GPS", "Google Maps", "", "");
+        org.junit.Assert.assertNull(ignored);
+    }
 }
