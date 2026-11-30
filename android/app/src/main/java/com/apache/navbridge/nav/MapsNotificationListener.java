@@ -8,6 +8,7 @@ import android.service.notification.StatusBarNotification;
 import android.util.Log;
 
 import com.apache.navbridge.ble.BleNavigationService;
+import com.apache.navbridge.protocol.ManeuverType;
 
 /**
  * Listens for active Google Maps navigation notifications and forwards parsed
