@@ -66,6 +66,13 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_STATE_TEXT = "state_text";
     public static final String EXTRA_LAST_HEX = "last_hex";
     public static final String EXTRA_TELEMETRY_TEXT = "telemetry_text";
+    public static final String EXTRA_NAV_INSTRUCTION = "nav_instruction";
+    public static final String EXTRA_NAV_DIST_M = "nav_dist_m";
+    public static final String EXTRA_NAV_OPCODE = "nav_opcode";
+    public static final String EXTRA_SPEED = "speed";
+    public static final String EXTRA_GEAR = "gear";
+    public static final String EXTRA_BATT_V = "batt_v";
+    public static final String EXTRA_TEMP_C = "temp_c";
     public static final String EXTRA_IS_CONNECTED = "is_connected";
 
     private static final long HEARTBEAT_INTERVAL_MS = 2000L;
@@ -85,6 +92,9 @@ public class BleNavigationService extends Service {
     private boolean isConnected = false;
     private String lastStateText = "Disconnected";
     private String lastHex = "-";
+    private String lastNavInstruction = "No active route";
+    private int lastNavDistM = -1;
+    private int lastNavOpcode = -1;
 
     private final Runnable reconnectRunnable = this::connectToBike;
 
@@ -190,6 +200,9 @@ public class BleNavigationService extends Service {
             int totalMeters,
             int arrowOpcode
     ) {
+        lastNavInstruction = (instruction != null && !instruction.isEmpty()) ? instruction : "Navigating";
+        lastNavDistM = distanceMeters;
+        lastNavOpcode = arrowOpcode;
         byte[] metrics = TvsPacketEncoder.encodeNavMetrics(distanceMeters, etaMinutes, totalMeters, arrowOpcode, 0x01);
         byte[] text = TvsPacketEncoder.encodeNavText(instruction);
         lastHex = TvsPacketEncoder.bytesToHex(metrics) + "\n" + TvsPacketEncoder.bytesToHex(text);
@@ -201,6 +214,9 @@ public class BleNavigationService extends Service {
     }
 
     private void sendClearNavFrame() {
+        lastNavInstruction = "No active route";
+        lastNavDistM = -1;
+        lastNavOpcode = -1;
         byte[] clear = TvsPacketEncoder.encodeClearNav();
         lastHex = TvsPacketEncoder.bytesToHex(clear);
         if (isConnected && writeChar != null) {
@@ -418,6 +434,13 @@ public class BleNavigationService extends Service {
         bc.putExtra(EXTRA_STATE_TEXT, stateText);
         bc.putExtra(EXTRA_LAST_HEX, hex);
         bc.putExtra(EXTRA_TELEMETRY_TEXT, telemetry.formatSummary());
+        bc.putExtra(EXTRA_NAV_INSTRUCTION, lastNavInstruction);
+        bc.putExtra(EXTRA_NAV_DIST_M, lastNavDistM);
+        bc.putExtra(EXTRA_NAV_OPCODE, lastNavOpcode);
+        bc.putExtra(EXTRA_SPEED, telemetry.speedKmh);
+        bc.putExtra(EXTRA_GEAR, telemetry.gear);
+        bc.putExtra(EXTRA_BATT_V, telemetry.batteryVolts);
+        bc.putExtra(EXTRA_TEMP_C, telemetry.engineTempC);
         sendBroadcast(bc);
     }
 

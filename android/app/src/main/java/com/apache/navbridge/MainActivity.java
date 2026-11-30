@@ -9,7 +9,9 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.View;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -26,18 +28,28 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Main control panel for Apache Nav Bridge (Java).
+ * Ride-focused control panel for Apache Nav Bridge.
  */
 public class MainActivity extends AppCompatActivity {
 
+    private TextView txtStatusPill;
     private TextView txtBleStatus;
-    private TextView txtListenerStatus;
-    private TextView txtTelemetry;
+    private TextView txtNavArrow;
+    private TextView txtNavDistance;
+    private TextView txtNavInstruction;
+    private TextView txtNavOpcodeTag;
+    private TextView txtTileGear;
+    private TextView txtTileSpeed;
+    private TextView txtTileBatt;
+    private TextView txtTileTemp;
     private TextView txtLastHex;
     private TextView txtOpcodeValue;
-    private Button btnConnect;
-    private Button btnDisconnect;
+    private TextView btnToggleDebug;
+    private LinearLayout debugContainer;
+    private Button btnConnectToggle;
+    private Button btnNotifSettings;
 
+    private boolean isConnected = false;
     private int currentTestOpcode = ManeuverType.RIGHT.getOpcode();
 
     private final ActivityResultLauncher<String[]> permissionLauncher =
@@ -59,20 +71,60 @@ public class MainActivity extends AppCompatActivity {
     private final BroadcastReceiver statusReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (BleNavigationService.ACTION_STATUS_UPDATE.equals(intent.getAction())) {
-                String state = intent.getStringExtra(BleNavigationService.EXTRA_STATE_TEXT);
-                String hex = intent.getStringExtra(BleNavigationService.EXTRA_LAST_HEX);
-                String telem = intent.getStringExtra(BleNavigationService.EXTRA_TELEMETRY_TEXT);
-                boolean connected = intent.getBooleanExtra(BleNavigationService.EXTRA_IS_CONNECTED, false);
-                txtBleStatus.setText("BLE: " + (state != null ? state : "Unknown"));
-                if (telem != null) {
-                    txtTelemetry.setText("Bike: " + telem);
-                }
-                if (hex != null) {
-                    txtLastHex.setText("Last TX:\n" + hex);
-                }
-                btnConnect.setEnabled(!connected);
-                btnDisconnect.setEnabled(connected);
+            if (!BleNavigationService.ACTION_STATUS_UPDATE.equals(intent.getAction())) {
+                return;
+            }
+            isConnected = intent.getBooleanExtra(BleNavigationService.EXTRA_IS_CONNECTED, false);
+            String state = intent.getStringExtra(BleNavigationService.EXTRA_STATE_TEXT);
+            String hex = intent.getStringExtra(BleNavigationService.EXTRA_LAST_HEX);
+
+            txtBleStatus.setText(state != null ? state : "Unknown");
+            txtStatusPill.setText(isConnected ? "CONNECTED" : "OFFLINE");
+            txtStatusPill.setTextColor(ContextCompat.getColor(
+                    MainActivity.this,
+                    isConnected ? R.color.accent_green : R.color.text_muted
+            ));
+            btnConnectToggle.setText(isConnected ? "Disconnect" : "Connect Bike");
+            btnConnectToggle.setBackgroundColor(ContextCompat.getColor(
+                    MainActivity.this,
+                    isConnected ? R.color.pill_bg : R.color.accent_red
+            ));
+
+            // Hero nav card
+            String navInstr = intent.getStringExtra(BleNavigationService.EXTRA_NAV_INSTRUCTION);
+            int navDist = intent.getIntExtra(BleNavigationService.EXTRA_NAV_DIST_M, -1);
+            int navOp = intent.getIntExtra(BleNavigationService.EXTRA_NAV_OPCODE, -1);
+            if (navDist >= 0) {
+                txtNavDistance.setText(navDist + " m");
+                txtNavInstruction.setText(navInstr != null ? navInstr : "Navigating");
+                txtNavArrow.setText(arrowGlyphForOpcode(navOp));
+                txtNavOpcodeTag.setText(String.format("0x%02X", navOp));
+            } else {
+                txtNavDistance.setText("Idle");
+                txtNavInstruction.setText("Start Google Maps to mirror turns");
+                txtNavArrow.setText("↑");
+                txtNavOpcodeTag.setText("--");
+            }
+
+            // Telemetry tiles
+            if (isConnected) {
+                int gear = intent.getIntExtra(BleNavigationService.EXTRA_GEAR, 0);
+                int speed = intent.getIntExtra(BleNavigationService.EXTRA_SPEED, 0);
+                double batt = intent.getDoubleExtra(BleNavigationService.EXTRA_BATT_V, 0.0);
+                int temp = intent.getIntExtra(BleNavigationService.EXTRA_TEMP_C, 0);
+                txtTileGear.setText(gear == 0 ? "N" : String.valueOf(gear));
+                txtTileSpeed.setText(speed + " km/h");
+                txtTileBatt.setText(batt > 0 ? String.format("%.1fV", batt) : "--");
+                txtTileTemp.setText(temp != 0 ? (temp + "°C") : "--");
+            } else {
+                txtTileGear.setText("--");
+                txtTileSpeed.setText("--");
+                txtTileBatt.setText("--");
+                txtTileTemp.setText("--");
+            }
+
+            if (hex != null) {
+                txtLastHex.setText("Last TX:\n" + hex);
             }
         }
     };
@@ -82,30 +134,49 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        txtStatusPill = findViewById(R.id.txtStatusPill);
         txtBleStatus = findViewById(R.id.txtBleStatus);
-        txtListenerStatus = findViewById(R.id.txtListenerStatus);
-        txtTelemetry = findViewById(R.id.txtTelemetry);
+        txtNavArrow = findViewById(R.id.txtNavArrow);
+        txtNavDistance = findViewById(R.id.txtNavDistance);
+        txtNavInstruction = findViewById(R.id.txtNavInstruction);
+        txtNavOpcodeTag = findViewById(R.id.txtNavOpcodeTag);
+        txtTileGear = findViewById(R.id.txtTileGear);
+        txtTileSpeed = findViewById(R.id.txtTileSpeed);
+        txtTileBatt = findViewById(R.id.txtTileBatt);
+        txtTileTemp = findViewById(R.id.txtTileTemp);
         txtLastHex = findViewById(R.id.txtLastHex);
         txtOpcodeValue = findViewById(R.id.txtOpcodeValue);
-        btnConnect = findViewById(R.id.btnConnect);
-        btnDisconnect = findViewById(R.id.btnDisconnect);
+        btnToggleDebug = findViewById(R.id.btnToggleDebug);
+        debugContainer = findViewById(R.id.debugContainer);
+        btnConnectToggle = findViewById(R.id.btnConnectToggle);
+        btnNotifSettings = findViewById(R.id.btnNotifSettings);
 
-        Button btnNotifSettings = findViewById(R.id.btnNotifSettings);
         Button btnTestRight = findViewById(R.id.btnTestRight);
         Button btnClearNav = findViewById(R.id.btnClearNav);
         Button btnOpcodeMinus = findViewById(R.id.btnOpcodeMinus);
         Button btnOpcodePlus = findViewById(R.id.btnOpcodePlus);
         Button btnSendOpcode = findViewById(R.id.btnSendOpcode);
 
-        btnConnect.setOnClickListener(v -> ensurePermissionsAndConnect());
-        btnDisconnect.setOnClickListener(v -> {
-            Intent intent = new Intent(this, BleNavigationService.class);
-            intent.setAction(BleNavigationService.ACTION_DISCONNECT);
-            startService(intent);
+        btnConnectToggle.setOnClickListener(v -> {
+            if (isConnected) {
+                Intent intent = new Intent(this, BleNavigationService.class);
+                intent.setAction(BleNavigationService.ACTION_DISCONNECT);
+                startService(intent);
+            } else {
+                ensurePermissionsAndConnect();
+            }
         });
 
         btnNotifSettings.setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
+
+        btnToggleDebug.setOnClickListener(v -> {
+            boolean visible = debugContainer.getVisibility() == View.VISIBLE;
+            debugContainer.setVisibility(visible ? View.GONE : View.VISIBLE);
+            btnToggleDebug.setText(visible
+                    ? "Hardware Test & Opcode Stepper   ▼"
+                    : "Hardware Test & Opcode Stepper   ▲");
+        });
 
         btnTestRight.setOnClickListener(v -> sendTestNav("Turn right", 200, 234, ManeuverType.RIGHT.getOpcode()));
         btnClearNav.setOnClickListener(v -> {
@@ -133,7 +204,11 @@ public class MainActivity extends AppCompatActivity {
         super.onResume();
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
                 .contains(getPackageName());
-        txtListenerStatus.setText("Maps Listener: " + (listenerEnabled ? "ENABLED" : "DISABLED (tap below)"));
+        btnNotifSettings.setText(listenerEnabled ? "Maps: Enabled" : "Enable Maps");
+        btnNotifSettings.setTextColor(ContextCompat.getColor(
+                this,
+                listenerEnabled ? R.color.accent_green : R.color.accent_amber
+        ));
 
         IntentFilter filter = new IntentFilter(BleNavigationService.ACTION_STATUS_UPDATE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -151,6 +226,28 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateOpcodeLabel() {
         txtOpcodeValue.setText(String.format("0x%02X (%d)", currentTestOpcode, currentTestOpcode));
+    }
+
+    private String arrowGlyphForOpcode(int opcode) {
+        switch (opcode) {
+            case 0x00:
+            case 0x01:
+                return "↰";
+            case 0x02:
+                return "↖";
+            case 0x03:
+            case 0x04:
+                return "↱";
+            case 0x05:
+                return "↗";
+            case 0x06:
+            case 41:
+                return "↺";
+            case 0x08:
+                return "⚑";
+            default:
+                return "↑";
+        }
     }
 
     private void sendTestNav(String text, int distMeters, int totalMeters, int opcode) {
