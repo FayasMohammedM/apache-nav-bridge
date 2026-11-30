@@ -35,8 +35,8 @@ public class MapsNotificationListener extends NotificationListenerService {
             return;
         }
 
-        // Ignore non-ongoing summary/promotional notifications
-        if ((notification.flags & Notification.FLAG_ONGOING_EVENT) == 0) {
+        // Ignore non-ongoing summary/promotional notifications or if BLE service isn't active
+        if ((notification.flags & Notification.FLAG_ONGOING_EVENT) == 0 || !BleNavigationService.isRunning()) {
             return;
         }
 
@@ -46,7 +46,11 @@ public class MapsNotificationListener extends NotificationListenerService {
         String subText = charSeqToString(extras.getCharSequence(Notification.EXTRA_SUB_TEXT));
         String bigText = charSeqToString(extras.getCharSequence(Notification.EXTRA_BIG_TEXT));
 
-        ManeuverType iconFallback = MapsIconClassifier.classify(this, notification);
+        ManeuverType iconFallback = null;
+        if (ManeuverType.fromInstructionOrNull(text) == null
+                && ManeuverType.fromInstructionOrNull(title) == null) {
+            iconFallback = MapsIconClassifier.classify(this, notification);
+        }
         NavUpdate update = MapsNotificationParser.parse(title, text, subText, bigText, iconFallback);
         if (update == null) {
             return;
@@ -89,6 +93,9 @@ public class MapsNotificationListener extends NotificationListenerService {
             Log.d(TAG, "Maps ongoing navigation ended; clearing cluster nav");
             lastSignature = "";
             lastOpcode = -1;
+            if (!BleNavigationService.isRunning()) {
+                return;
+            }
             Intent intent = new Intent(this, BleNavigationService.class);
             intent.setAction(BleNavigationService.ACTION_CLEAR_NAV);
             startService(intent);

@@ -26,7 +26,11 @@ public final class MapsIconClassifier {
         if (bmp == null) {
             return null;
         }
-        return classifyBitmap(bmp);
+        try {
+            return classifyBitmap(bmp);
+        } finally {
+            bmp.recycle();
+        }
     }
 
     @SuppressWarnings("deprecation")

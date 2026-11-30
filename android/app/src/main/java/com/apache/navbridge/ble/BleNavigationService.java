@@ -96,6 +96,9 @@ public class BleNavigationService extends Service {
     private static final long HEARTBEAT_INTERVAL_MS = 2000L;
     private static final long SECONDARY_SYNC_DELAY_MS = 150L;
     private static final long RECONNECT_DELAY_MS = 3000L;
+    private static final long WRITE_TIMEOUT_MS = 2000L;
+    private static final long TELEMETRY_BROADCAST_MIN_MS = 250L;
+    private static final int MAX_QUEUE_SIZE = 16;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Queue<byte[]> writeQueue = new ArrayDeque<>();
@@ -129,7 +132,18 @@ public class BleNavigationService extends Service {
     private int lastArrivalAvgSpd = 0;
     private int lastArrivalTopSpd = 0;
 
+    private String lastNotifiedStateText = "";
+    private long lastTelemetryBroadcastMs = 0L;
+
     private final Runnable reconnectRunnable = this::connectToBike;
+
+    private final Runnable writeTimeoutRunnable = () -> {
+        if (gattBusy) {
+            Log.w(TAG, "BLE write timed out; resetting gattBusy");
+            gattBusy = false;
+            drainNextWrite();
+        }
+    };
 
     private final Runnable speedSamplerRunnable = new Runnable() {
         @Override
@@ -150,6 +164,7 @@ public class BleNavigationService extends Service {
         @Override
         public void run() {
             if (isConnected && writeChar != null) {
+                acquireWakeLock();
                 enqueueWrite(TvsPacketEncoder.encodeCurrentClockHeartbeat(4, getPhoneBatteryBars()));
                 handler.postDelayed(() -> {
                     if (isConnected && writeChar != null) {
@@ -239,6 +254,7 @@ public class BleNavigationService extends Service {
     private void disconnectFromBike() {
         handler.removeCallbacks(heartbeatRunnable);
         handler.removeCallbacks(speedSamplerRunnable);
+        handler.removeCallbacks(writeTimeoutRunnable);
         releaseWakeLock();
         writeQueue.clear();
         gattBusy = false;
@@ -334,6 +350,9 @@ public class BleNavigationService extends Service {
     }
 
     private void enqueueWrite(byte[] payload) {
+        if (writeQueue.size() >= MAX_QUEUE_SIZE) {
+            writeQueue.poll();
+        }
         writeQueue.add(payload);
         if (!gattBusy) {
             drainNextWrite();
@@ -342,6 +361,7 @@ public class BleNavigationService extends Service {
 
     @SuppressLint("MissingPermission")
     private void drainNextWrite() {
+        handler.removeCallbacks(writeTimeoutRunnable);
         if (bluetoothGatt == null || writeChar == null) {
             writeQueue.clear();
             gattBusy = false;
@@ -353,6 +373,7 @@ public class BleNavigationService extends Service {
             return;
         }
         gattBusy = true;
+        handler.postDelayed(writeTimeoutRunnable, WRITE_TIMEOUT_MS);
         boolean ok;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             int res = bluetoothGatt.writeCharacteristic(
@@ -368,6 +389,7 @@ public class BleNavigationService extends Service {
         }
         if (!ok) {
             Log.w(TAG, "writeCharacteristic failed immediately");
+            handler.removeCallbacks(writeTimeoutRunnable);
             gattBusy = false;
             drainNextWrite();
         }
@@ -377,6 +399,9 @@ public class BleNavigationService extends Service {
         @SuppressLint("MissingPermission")
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 Log.i(TAG, "Connected to GATT server, discovering services...");
                 updateStatus(false, "Discovering services...", lastHex);
@@ -384,7 +409,11 @@ public class BleNavigationService extends Service {
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 Log.i(TAG, "Disconnected from GATT server (status=" + status + ")");
                 handler.post(() -> {
+                    if (gatt != bluetoothGatt) {
+                        return;
+                    }
                     handler.removeCallbacks(heartbeatRunnable);
+                    handler.removeCallbacks(writeTimeoutRunnable);
                     releaseWakeLock();
                     writeQueue.clear();
                     gattBusy = false;
@@ -404,6 +433,9 @@ public class BleNavigationService extends Service {
         @SuppressLint("MissingPermission")
         @Override
         public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 updateStatus(false, "Service discovery failed: " + status, lastHex);
                 return;
@@ -445,6 +477,9 @@ public class BleNavigationService extends Service {
 
         @Override
         public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             handler.post(() -> {
                 gattBusy = false;
                 onReadyForTraffic();
@@ -453,12 +488,18 @@ public class BleNavigationService extends Service {
 
         @Override
         public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             handler.post(BleNavigationService.this::drainNextWrite);
         }
 
         @SuppressWarnings("deprecation")
         @Override
         public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             byte[] val = characteristic.getValue();
             handleTelemetryFrame(val);
         }
@@ -469,13 +510,20 @@ public class BleNavigationService extends Service {
                 BluetoothGattCharacteristic characteristic,
                 byte[] value
         ) {
+            if (gatt != bluetoothGatt) {
+                return;
+            }
             handleTelemetryFrame(value);
         }
     };
 
     private void handleTelemetryFrame(byte[] raw) {
         if (TvsTelemetryDecoder.decodeInto(raw, telemetry)) {
-            handler.post(() -> updateStatus(isConnected, lastStateText, lastHex));
+            long now = System.currentTimeMillis();
+            if ((now - lastTelemetryBroadcastMs) >= TELEMETRY_BROADCAST_MIN_MS) {
+                lastTelemetryBroadcastMs = now;
+                handler.post(() -> updateStatus(isConnected, lastStateText, lastHex));
+            }
         }
     }
 
@@ -531,9 +579,12 @@ public class BleNavigationService extends Service {
         lastStateText = stateText;
         lastHex = hex;
 
-        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, buildForegroundNotification(stateText));
+        if (!stateText.equals(lastNotifiedStateText)) {
+            lastNotifiedStateText = stateText;
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_ID, buildForegroundNotification(stateText));
+            }
         }
 
         Intent bc = new Intent(ACTION_STATUS_UPDATE);
