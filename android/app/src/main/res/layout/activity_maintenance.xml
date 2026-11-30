@@ -152,6 +152,75 @@
                     android:orientation="vertical" />
             </LinearLayout>
 
+            <!-- Active Service Stage Checklist (from PDF p.80-83) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp"
+                android:layout_marginBottom="14dp">
+
+                <TextView
+                    android:id="@+id/txtStageHeader"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Next Service Checklist"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:paddingBottom="4dp" />
+
+                <TextView
+                    android:id="@+id/txtStageLegend"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="R=Replace · I=Inspect · T=Top up · C=Clean · A=Adjust · L=Lubricate · TI=Tighten"
+                    android:textColor="@color/text_muted"
+                    android:textSize="11sp"
+                    android:paddingBottom="10dp" />
+
+                <LinearLayout
+                    android:id="@+id/stageChecklistContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnToggleFullSchedule"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Show All 40 Schedule Items   ▼"
+                    android:textColor="@color/accent_red"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <!-- Recommended Lubricants Card (from PDF p.84) -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp"
+                android:layout_marginBottom="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Recommended Lubricants &amp; Capacities"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold"
+                    android:paddingBottom="8dp" />
+
+                <LinearLayout
+                    android:id="@+id/lubricantsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
             <!-- Quick Specs Card -->
             <LinearLayout
                 android:layout_width="match_parent"

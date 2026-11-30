@@ -186,7 +186,7 @@ public class MainActivity extends AppCompatActivity {
                 txtTileBatt.setText(batt > 0 ? String.format(Locale.US, "%.1fV", batt) : "--");
                 txtTileBatt.setTextColor(ContextCompat.getColor(
                         MainActivity.this,
-                        (batt > 0 && batt < 12.0) ? R.color.accent_amber : R.color.text_primary
+                        (batt > 0 && batt < 12.4) ? R.color.accent_amber : R.color.text_primary
                 ));
                 txtTileTemp.setText(temp != 0 ? (temp + "°C") : "--");
             } else {

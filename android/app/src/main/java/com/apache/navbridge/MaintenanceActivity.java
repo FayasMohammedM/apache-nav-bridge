@@ -34,34 +34,71 @@ import java.util.concurrent.Executors;
 
 /**
  * Bike Care & Offline Owner's Manual screen:
- * - KM-based Periodic Maintenance Tracker (from official 2025 Apache RTR 160 2V manual)
- * - Quick-reference specifications
- * - 100% offline BM25 search across all 126 manual pages
+ * - Exact Periodic Maintenance Schedule & Lubricants loaded from assets/maintenance_schedule.json (PDF p.80-84)
+ * - KM-based interval trackers with Done reset
+ * - 100% offline BM25 search across all 123 manual pages with expandable full-page text
  */
 public class MaintenanceActivity extends AppCompatActivity {
 
     private static final String PREFS_NAME = "apache_nav_prefs";
     private static final String KEY_ODO_KM = "odo_km";
 
-    private static final class ServiceItem {
+    private static final class TrackerItem {
         final String key;
         final String title;
         final int intervalKm;
+        final String action;
 
-        ServiceItem(String key, String title, int intervalKm) {
+        TrackerItem(String key, String title, int intervalKm, String action) {
             this.key = key;
             this.title = title;
             this.intervalKm = intervalKm;
+            this.action = action;
         }
     }
 
-    private static final ServiceItem[] SERVICE_ITEMS = new ServiceItem[]{
-            new ServiceItem("chain_lube", "Drive Chain Clean & Lube", 500),
-            new ServiceItem("oil_inspect", "Engine Oil Inspect & Tappet Check", 3000),
-            new ServiceItem("oil_replace", "Engine Oil (10W30) & Filter Replace", 6000),
-            new ServiceItem("spark_air", "Spark Plug & Air Filter Replace", 12000),
-            new ServiceItem("clutch_hose", "Clutch Plates & Breather Hose Check", 21000)
-    };
+    private static final class ScheduleRow {
+        final String item;
+        final String s1, s2, s3, s4, s5, e3k, e6k;
+        final String remarks;
+
+        ScheduleRow(String item, String s1, String s2, String s3, String s4, String s5,
+                    String e3k, String e6k, String remarks) {
+            this.item = item;
+            this.s1 = s1;
+            this.s2 = s2;
+            this.s3 = s3;
+            this.s4 = s4;
+            this.s5 = s5;
+            this.e3k = e3k;
+            this.e6k = e6k;
+            this.remarks = remarks;
+        }
+
+        String actionForStage(int stageIndex) {
+            switch (stageIndex) {
+                case 1: return s1;
+                case 2: return s2;
+                case 3: return s3;
+                case 4: return s4;
+                case 5: return s5;
+                case 6: return e3k;
+                default: return e6k;
+            }
+        }
+    }
+
+    private static final class LubricantRow {
+        final String app;
+        final String qty;
+        final String brand;
+
+        LubricantRow(String app, String qty, String brand) {
+            this.app = app;
+            this.qty = qty;
+            this.brand = brand;
+        }
+    }
 
     private static final String[] QUICK_QUERIES = new String[]{
             "Tyre pressure", "Chain lube", "Trip F", "Ride mode", "Fuse", "Battery"
@@ -70,12 +107,21 @@ public class MaintenanceActivity extends AppCompatActivity {
     private SharedPreferences prefs;
     private EditText edtOdoKm;
     private LinearLayout serviceListContainer;
+    private TextView txtStageHeader;
+    private LinearLayout stageChecklistContainer;
+    private MaterialButton btnToggleFullSchedule;
+    private LinearLayout lubricantsContainer;
 
     private View panelService;
     private View panelManual;
     private EditText edtManualQuery;
     private TextView txtManualStatus;
     private LinearLayout manualResultsContainer;
+
+    private final List<TrackerItem> trackers = new ArrayList<>();
+    private final List<ScheduleRow> scheduleRows = new ArrayList<>();
+    private final List<LubricantRow> lubricantRows = new ArrayList<>();
+    private boolean showAllSchedule = false;
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -93,6 +139,10 @@ public class MaintenanceActivity extends AppCompatActivity {
         panelManual = findViewById(R.id.panelManual);
         edtOdoKm = findViewById(R.id.edtOdoKm);
         serviceListContainer = findViewById(R.id.serviceListContainer);
+        txtStageHeader = findViewById(R.id.txtStageHeader);
+        stageChecklistContainer = findViewById(R.id.stageChecklistContainer);
+        btnToggleFullSchedule = findViewById(R.id.btnToggleFullSchedule);
+        lubricantsContainer = findViewById(R.id.lubricantsContainer);
 
         edtManualQuery = findViewById(R.id.edtManualQuery);
         txtManualStatus = findViewById(R.id.txtManualStatus);
@@ -107,7 +157,16 @@ public class MaintenanceActivity extends AppCompatActivity {
             int odo = parseOdoInput();
             prefs.edit().putInt(KEY_ODO_KM, odo).apply();
             renderServiceList();
+            renderStageChecklist();
             Toast.makeText(this, "Odometer updated: " + odo + " km", Toast.LENGTH_SHORT).show();
+        });
+
+        btnToggleFullSchedule.setOnClickListener(v -> {
+            showAllSchedule = !showAllSchedule;
+            btnToggleFullSchedule.setText(showAllSchedule
+                    ? "Show Active Stage Only   ▲"
+                    : "Show All " + scheduleRows.size() + " Schedule Items   ▼");
+            renderStageChecklist();
         });
 
         MaterialButtonToggleGroup tabGroup = findViewById(R.id.maintTabGroup);
@@ -128,8 +187,7 @@ public class MaintenanceActivity extends AppCompatActivity {
             return false;
         });
 
-        renderServiceList();
-        loadManualIndexAsync();
+        loadAssetsAsync();
     }
 
     private int parseOdoInput() {
@@ -142,12 +200,108 @@ public class MaintenanceActivity extends AppCompatActivity {
         }
     }
 
+    private void loadAssetsAsync() {
+        executor.execute(() -> {
+            // 1. Load exact PDF maintenance schedule
+            try {
+                String schedJson = readAsset("maintenance_schedule.json");
+                JSONObject root = new JSONObject(schedJson);
+
+                JSONArray trArr = root.getJSONArray("trackers");
+                List<TrackerItem> loadedTrackers = new ArrayList<>(trArr.length());
+                for (int i = 0; i < trArr.length(); i++) {
+                    JSONObject o = trArr.getJSONObject(i);
+                    loadedTrackers.add(new TrackerItem(
+                            o.getString("key"),
+                            o.getString("title"),
+                            o.getInt("intervalKm"),
+                            o.getString("action")
+                    ));
+                }
+
+                JSONArray scArr = root.getJSONArray("schedule");
+                List<ScheduleRow> loadedSched = new ArrayList<>(scArr.length());
+                for (int i = 0; i < scArr.length(); i++) {
+                    JSONObject o = scArr.getJSONObject(i);
+                    loadedSched.add(new ScheduleRow(
+                            o.getString("item"),
+                            o.getString("s1"),
+                            o.getString("s2"),
+                            o.getString("s3"),
+                            o.getString("s4"),
+                            o.getString("s5"),
+                            o.getString("e3k"),
+                            o.getString("e6k"),
+                            o.optString("remarks", "")
+                    ));
+                }
+
+                JSONArray lubArr = root.getJSONArray("lubricants");
+                List<LubricantRow> loadedLubs = new ArrayList<>(lubArr.length());
+                for (int i = 0; i < lubArr.length(); i++) {
+                    JSONObject o = lubArr.getJSONObject(i);
+                    loadedLubs.add(new LubricantRow(
+                            o.getString("app"),
+                            o.getString("qty"),
+                            o.getString("brand")
+                    ));
+                }
+
+                mainHandler.post(() -> {
+                    trackers.clear();
+                    trackers.addAll(loadedTrackers);
+                    scheduleRows.clear();
+                    scheduleRows.addAll(loadedSched);
+                    lubricantRows.clear();
+                    lubricantRows.addAll(loadedLubs);
+                    btnToggleFullSchedule.setText("Show All " + scheduleRows.size() + " Schedule Items   ▼");
+                    renderServiceList();
+                    renderStageChecklist();
+                    renderLubricants();
+                });
+            } catch (Exception e) {
+                mainHandler.post(() -> txtStageHeader.setText("Schedule load error: " + e.getMessage()));
+            }
+
+            // 2. Load offline manual search index
+            try {
+                String manualJson = readAsset("manual_chunks.json");
+                JSONArray arr = new JSONArray(manualJson);
+                List<ManualChunk> chunks = new ArrayList<>(arr.length());
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject obj = arr.getJSONObject(i);
+                    chunks.add(new ManualChunk(
+                            obj.getInt("page"),
+                            obj.getString("section"),
+                            obj.getString("text")
+                    ));
+                }
+                searchEngine = new ManualSearchEngine(chunks);
+                mainHandler.post(() -> txtManualStatus.setText("Indexed " + chunks.size() + " pages offline. Ready."));
+            } catch (Exception e) {
+                mainHandler.post(() -> txtManualStatus.setText("Failed to load manual index: " + e.getMessage()));
+            }
+        });
+    }
+
+    private String readAsset(String filename) throws Exception {
+        try (InputStream is = getAssets().open(filename)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
     private void renderServiceList() {
         serviceListContainer.removeAllViews();
         int currentOdo = prefs.getInt(KEY_ODO_KM, 0);
         int pad = dp(10);
 
-        for (ServiceItem item : SERVICE_ITEMS) {
+        for (TrackerItem item : trackers) {
             int lastDone = prefs.getInt("last_done_" + item.key, 0);
             int nextDue = lastDone + item.intervalKm;
             int remaining = nextDue - currentOdo;
@@ -168,20 +322,20 @@ public class MaintenanceActivity extends AppCompatActivity {
             textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             TextView titleView = new TextView(this);
-            titleView.setText(item.title + " (" + item.intervalKm + " km)");
+            titleView.setText(item.title);
             titleView.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
             titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             titleView.setTypeface(null, android.graphics.Typeface.BOLD);
 
             TextView statusView = new TextView(this);
             if (remaining <= 0) {
-                statusView.setText("OVERDUE by " + Math.abs(remaining) + " km (Due @ " + nextDue + " km)");
+                statusView.setText("OVERDUE by " + Math.abs(remaining) + " km (Due @ " + nextDue + " km · " + item.action + ")");
                 statusView.setTextColor(ContextCompat.getColor(this, R.color.accent_red));
             } else if (remaining <= 200) {
-                statusView.setText("Due soon: " + remaining + " km left (Due @ " + nextDue + " km)");
+                statusView.setText("Due soon: " + remaining + " km left (Due @ " + nextDue + " km · " + item.action + ")");
                 statusView.setTextColor(ContextCompat.getColor(this, R.color.accent_amber));
             } else {
-                statusView.setText(remaining + " km left (Due @ " + nextDue + " km)");
+                statusView.setText(remaining + " km left (Due @ " + nextDue + " km · " + item.action + ")");
                 statusView.setTextColor(ContextCompat.getColor(this, R.color.accent_green));
             }
             statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -200,12 +354,108 @@ public class MaintenanceActivity extends AppCompatActivity {
                         .putInt("last_done_" + item.key, odo)
                         .apply();
                 renderServiceList();
+                renderStageChecklist();
                 Toast.makeText(this, item.title + " marked done at " + odo + " km", Toast.LENGTH_SHORT).show();
             });
 
             row.addView(textCol);
             row.addView(doneBtn);
             serviceListContainer.addView(row);
+        }
+    }
+
+    private int activeStageIndex(int odoKm) {
+        if (odoKm <= 750) return 1;
+        if (odoKm <= 3000) return 2;
+        if (odoKm <= 6000) return 3;
+        if (odoKm <= 9000) return 4;
+        if (odoKm <= 12000) return 5;
+        int mod6k = odoKm % 6000;
+        return (mod6k > 0 && mod6k <= 3000) ? 6 : 7;
+    }
+
+    private String stageLabel(int stageIndex) {
+        switch (stageIndex) {
+            case 1: return "1st Free Service (500–750 km / 1 mo)";
+            case 2: return "2nd Free Service (2,500–3,000 km / 3 mo)";
+            case 3: return "3rd Free Service (5,000–6,000 km / 6 mo)";
+            case 4: return "4th Free Service (8,500–9,000 km / 9 mo)";
+            case 5: return "5th Free Service (11,500–12,000 km / 12 mo)";
+            case 6: return "Paid Service (Every 3,000 km / 3 mo)";
+            default: return "Paid Service (Every 6,000 km / 6 mo)";
+        }
+    }
+
+    private void renderStageChecklist() {
+        stageChecklistContainer.removeAllViews();
+        int odo = prefs.getInt(KEY_ODO_KM, 0);
+        int stage = activeStageIndex(odo);
+        txtStageHeader.setText(showAllSchedule
+                ? ("Complete Official Schedule (" + scheduleRows.size() + " items)")
+                : stageLabel(stage));
+
+        int pad = dp(8);
+        for (ScheduleRow row : scheduleRows) {
+            String action = row.actionForStage(stage);
+            boolean hasAction = action != null && !action.equals("–") && !action.isEmpty();
+            if (!showAllSchedule && !hasAction && row.remarks.isEmpty()) {
+                continue;
+            }
+
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setBackgroundResource(R.drawable.bg_tile);
+            box.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = dp(6);
+            box.setLayoutParams(lp);
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+
+            TextView nameView = new TextView(this);
+            nameView.setText(row.item);
+            nameView.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            nameView.setTypeface(null, android.graphics.Typeface.BOLD);
+            nameView.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView actView = new TextView(this);
+            actView.setText(hasAction ? action : "See note");
+            actView.setTextColor(ContextCompat.getColor(
+                    this,
+                    (action.contains("R")) ? R.color.accent_red : R.color.accent_green
+            ));
+            actView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            actView.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            top.addView(nameView);
+            top.addView(actView);
+            box.addView(top);
+
+            if (!row.remarks.isEmpty()) {
+                TextView remView = new TextView(this);
+                remView.setText(row.remarks);
+                remView.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+                remView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                box.addView(remView);
+            }
+            stageChecklistContainer.addView(box);
+        }
+    }
+
+    private void renderLubricants() {
+        lubricantsContainer.removeAllViews();
+        for (LubricantRow lub : lubricantRows) {
+            TextView tv = new TextView(this);
+            tv.setText("• " + lub.app + ": " + lub.brand + " (" + lub.qty + ")");
+            tv.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            tv.setPadding(0, dp(2), 0, dp(4));
+            lubricantsContainer.addView(tv);
         }
     }
 
@@ -229,33 +479,6 @@ public class MaintenanceActivity extends AppCompatActivity {
             });
             row.addView(chip);
         }
-    }
-
-    private void loadManualIndexAsync() {
-        executor.execute(() -> {
-            try (InputStream is = getAssets().open("manual_chunks.json")) {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = is.read(buf)) != -1) {
-                    bos.write(buf, 0, n);
-                }
-                JSONArray arr = new JSONArray(bos.toString(StandardCharsets.UTF_8.name()));
-                List<ManualChunk> chunks = new ArrayList<>(arr.length());
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject obj = arr.getJSONObject(i);
-                    chunks.add(new ManualChunk(
-                            obj.getInt("page"),
-                            obj.getString("section"),
-                            obj.getString("text")
-                    ));
-                }
-                searchEngine = new ManualSearchEngine(chunks);
-                mainHandler.post(() -> txtManualStatus.setText("Indexed " + chunks.size() + " pages offline. Ready."));
-            } catch (Exception e) {
-                mainHandler.post(() -> txtManualStatus.setText("Failed to load manual index: " + e.getMessage()));
-            }
-        });
     }
 
     private void runSearch(String query) {
