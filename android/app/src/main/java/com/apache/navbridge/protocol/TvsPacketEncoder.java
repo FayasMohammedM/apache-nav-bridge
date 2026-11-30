@@ -75,17 +75,35 @@ public final class TvsPacketEncoder {
      * Encodes the 5B 4F instruction text frame (16-byte ASCII, null-padded).
      */
     public static byte[] encodeNavText(String instruction) {
+        return encodeTextFrame((byte) 0x4F, instruction, 16, true);
+    }
+
+    /**
+     * Encodes the 5B 43 incoming call alert frame (17-char ASCII caller name/number).
+     */
+    public static byte[] encodeCallerAlert(String caller) {
+        return encodeTextFrame((byte) 0x43, caller, 17, false);
+    }
+
+    /**
+     * Encodes the 5B 53 incoming SMS/message alert frame (16-char ASCII).
+     */
+    public static byte[] encodeSmsAlert(String message) {
+        return encodeTextFrame((byte) 0x53, message, 16, false);
+    }
+
+    private static byte[] encodeTextFrame(byte dataId, String text, int maxLen, boolean withChecksum) {
         byte[] frame = new byte[FRAME_LENGTH];
         frame[0] = (byte) 0x5B;
-        frame[1] = (byte) 0x4F;
+        frame[1] = dataId;
 
-        if (instruction != null && !instruction.isEmpty()) {
-            byte[] ascii = instruction.getBytes(StandardCharsets.US_ASCII);
-            int copyLen = Math.min(ascii.length, 16);
+        if (text != null && !text.isEmpty()) {
+            byte[] ascii = text.getBytes(StandardCharsets.US_ASCII);
+            int copyLen = Math.min(ascii.length, maxLen);
             System.arraycopy(ascii, 0, frame, 2, copyLen);
         }
 
-        return finalizeFrame(frame, true);
+        return finalizeFrame(frame, withChecksum);
     }
 
     /**

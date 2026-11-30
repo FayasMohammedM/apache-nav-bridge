@@ -16,14 +16,19 @@ import android.provider.Settings;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.content.ContextCompat;
 
+import com.apache.navbridge.alerts.CallStateReceiver;
 import com.apache.navbridge.ble.BleNavigationService;
+import com.apache.navbridge.nav.MapsNotificationListener;
 import com.apache.navbridge.ui.ThemeManager;
 import com.google.android.material.button.MaterialButtonToggleGroup;
+import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -37,7 +42,21 @@ public class SettingsActivity extends AppCompatActivity {
 
     private MaterialButtonToggleGroup themeToggleGroup;
     private TextView txtBikeMac;
+    private MaterialSwitch switchCallAlerts;
+    private MaterialSwitch switchMsgAlerts;
     private boolean updatingToggle = false;
+
+    private final ActivityResultLauncher<String[]> callPermLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+                boolean phoneOk = Boolean.TRUE.equals(result.get(Manifest.permission.READ_PHONE_STATE));
+                CallStateReceiver.setCallAlertsEnabled(this, phoneOk);
+                updatingToggle = true;
+                switchCallAlerts.setChecked(phoneOk);
+                updatingToggle = false;
+                if (!phoneOk) {
+                    Toast.makeText(this, "Phone permission required for Call Alerts", Toast.LENGTH_SHORT).show();
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,6 +84,23 @@ public class SettingsActivity extends AppCompatActivity {
         findViewById(R.id.btnSettingsNotifAccess).setOnClickListener(v ->
                 startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         findViewById(R.id.btnSettingsBattery).setOnClickListener(v -> openBatteryOptimization());
+
+        switchCallAlerts = findViewById(R.id.switchCallAlerts);
+        switchMsgAlerts = findViewById(R.id.switchMsgAlerts);
+
+        switchCallAlerts.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (updatingToggle) return;
+            if (isChecked) {
+                ensureCallPermissionsAndEnable();
+            } else {
+                CallStateReceiver.setCallAlertsEnabled(this, false);
+            }
+        });
+
+        switchMsgAlerts.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (updatingToggle) return;
+            MapsNotificationListener.setMessageAlertsEnabled(this, isChecked);
+        });
     }
 
     @Override
@@ -72,6 +108,31 @@ public class SettingsActivity extends AppCompatActivity {
         super.onResume();
         syncThemeSelection();
         txtBikeMac.setText("Target MAC: " + BleNavigationService.getTargetMac(this));
+        updatingToggle = true;
+        switchCallAlerts.setChecked(CallStateReceiver.isCallAlertsEnabled(this));
+        switchMsgAlerts.setChecked(MapsNotificationListener.isMessageAlertsEnabled(this));
+        updatingToggle = false;
+    }
+
+    private void ensureCallPermissionsAndEnable() {
+        List<String> needed = new ArrayList<>();
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.READ_PHONE_STATE);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.READ_CALL_LOG);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.READ_CONTACTS);
+        }
+        if (!needed.isEmpty()) {
+            callPermLauncher.launch(needed.toArray(new String[0]));
+        } else {
+            CallStateReceiver.setCallAlertsEnabled(this, true);
+        }
     }
 
     private void syncThemeSelection() {

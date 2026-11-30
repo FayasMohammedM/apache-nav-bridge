@@ -130,4 +130,21 @@ public class TvsPacketEncoderTest {
         NavUpdate ignored = MapsNotificationParser.parse("Searching for GPS", "Google Maps", "", "");
         org.junit.Assert.assertNull(ignored);
     }
+
+    @Test
+    public void testCallerAndSmsAlerts() {
+        byte[] call = TvsPacketEncoder.encodeCallerAlert("SUNIL");
+        assertEquals(20, call.length);
+        assertEquals((byte) 0x5B, call[0]);
+        assertEquals((byte) 0x43, call[1]);
+        assertEquals((byte) ('S' ^ 0xEB), call[2]);
+        assertEquals((byte) 0xFF, call[19]);
+
+        byte[] sms = TvsPacketEncoder.encodeSmsAlert("SMS FROM AKASH");
+        assertEquals(20, sms.length);
+        assertEquals((byte) 0x5B, sms[0]);
+        assertEquals((byte) 0x53, sms[1]);
+        assertEquals((byte) ('S' ^ 0xEB), sms[2]);
+        assertEquals((byte) 0xFF, sms[19]);
+    }
 }

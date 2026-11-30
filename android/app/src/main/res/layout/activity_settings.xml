@@ -186,5 +186,46 @@
                 android:textAllCaps="false" />
         </LinearLayout>
 
+        <!-- Cluster Alerts Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:layout_marginTop="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Cluster Alerts"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                android:paddingBottom="4dp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Display incoming calls and SMS/WhatsApp alerts on the Apache LCD"
+                android:textColor="@color/text_muted"
+                android:textSize="12sp"
+                android:paddingBottom="10dp" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchCallAlerts"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="Incoming Call Caller-ID"
+                android:textColor="@color/text_primary" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchMsgAlerts"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:text="SMS &amp; Message Alerts"
+                android:textColor="@color/text_primary" />
+        </LinearLayout>
+
     </LinearLayout>
 </ScrollView>

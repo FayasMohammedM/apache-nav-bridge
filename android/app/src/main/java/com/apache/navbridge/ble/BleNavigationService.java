@@ -75,6 +75,10 @@ public class BleNavigationService extends Service {
     public static final String ACTION_CLEAR_NAV = "com.apache.navbridge.ACTION_CLEAR_NAV";
     public static final String ACTION_QUERY_STATE = "com.apache.navbridge.ACTION_QUERY_STATE";
     public static final String ACTION_DISMISS_ARRIVAL = "com.apache.navbridge.ACTION_DISMISS_ARRIVAL";
+    public static final String ACTION_SEND_CALL_ALERT = "com.apache.navbridge.ACTION_SEND_CALL_ALERT";
+    public static final String ACTION_CLEAR_CALL_ALERT = "com.apache.navbridge.ACTION_CLEAR_CALL_ALERT";
+    public static final String ACTION_SEND_SMS_ALERT = "com.apache.navbridge.ACTION_SEND_SMS_ALERT";
+    public static final String EXTRA_ALERT_TEXT = "alert_text";
 
     private static volatile boolean serviceRunning = false;
 
@@ -259,6 +263,17 @@ public class BleNavigationService extends Service {
                 case ACTION_DISMISS_ARRIVAL:
                     arrivalShowing = false;
                     break;
+                case ACTION_SEND_CALL_ALERT:
+                    String caller = intent.getStringExtra(EXTRA_ALERT_TEXT);
+                    sendAlertFrame(TvsPacketEncoder.encodeCallerAlert(caller));
+                    break;
+                case ACTION_CLEAR_CALL_ALERT:
+                    sendAlertFrame(TvsPacketEncoder.encodeCallerAlert(""));
+                    break;
+                case ACTION_SEND_SMS_ALERT:
+                    String smsText = intent.getStringExtra(EXTRA_ALERT_TEXT);
+                    sendAlertFrame(TvsPacketEncoder.encodeSmsAlert(smsText));
+                    break;
             }
         }
         return START_STICKY;
@@ -382,6 +397,14 @@ public class BleNavigationService extends Service {
             lastArrivalTopSpd = summaryTop;
             broadcastArrivalSummary();
         }
+    }
+
+    private void sendAlertFrame(byte[] frame) {
+        lastHex = TvsPacketEncoder.bytesToHex(frame);
+        if (isConnected && writeChar != null) {
+            enqueueWrite(frame);
+        }
+        updateStatus(isConnected, lastStateText, lastHex);
     }
 
     private void broadcastArrivalSummary() {
