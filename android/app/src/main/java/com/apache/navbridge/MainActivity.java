@@ -81,6 +81,7 @@ public class MainActivity extends AppCompatActivity {
 
     private boolean isConnected = false;
     private int currentTestOpcode = ManeuverType.RIGHT.getOpcode();
+    private int currentTestNavState = 0x01;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable dismissArrivalRunnable = this::hideArrivalCard;
 
@@ -309,6 +310,22 @@ public class MainActivity extends AppCompatActivity {
         btnSendOpcode.setOnClickListener(v ->
                 sendTestNav("Test op 0x" + String.format("%02X", currentTestOpcode), 150, 200, currentTestOpcode));
 
+        findViewById(R.id.btnDist50).setOnClickListener(v -> sendTestNav("Turn right", 50, 50, currentTestOpcode));
+        findViewById(R.id.btnDist100).setOnClickListener(v -> sendTestNav("Turn right", 100, 100, currentTestOpcode));
+        findViewById(R.id.btnDist150).setOnClickListener(v -> sendTestNav("Turn right", 150, 150, currentTestOpcode));
+        findViewById(R.id.btnDist200).setOnClickListener(v -> sendTestNav("Turn right", 200, 200, currentTestOpcode));
+        Button btnNavState = findViewById(R.id.btnNavStateCycle);
+        btnNavState.setOnClickListener(v -> {
+            if (currentTestNavState == 0x01) {
+                currentTestNavState = 0x03;
+            } else if (currentTestNavState == 0x03) {
+                currentTestNavState = 0x04;
+            } else {
+                currentTestNavState = 0x01;
+            }
+            btnNavState.setText(String.format("St:%02X", currentTestNavState));
+        });
+
         updateOpcodeLabel();
     }
 
@@ -436,6 +453,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra(BleNavigationService.EXTRA_DISTANCE_METERS, distMeters);
         intent.putExtra(BleNavigationService.EXTRA_TOTAL_METERS, totalMeters);
         intent.putExtra(BleNavigationService.EXTRA_ARROW_OPCODE, opcode);
+        intent.putExtra(BleNavigationService.EXTRA_NAV_STATE, currentTestNavState);
         startForegroundService(intent);
     }
 

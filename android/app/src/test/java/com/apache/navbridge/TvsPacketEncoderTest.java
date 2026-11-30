@@ -156,4 +156,11 @@ public class TvsPacketEncoderTest {
         assertEquals(100, TvsPacketEncoder.clusterSafeDistance(100));
         assertEquals(200, TvsPacketEncoder.clusterSafeDistance(200));
     }
+
+    @Test
+    public void testSanitizeAndNowPrefix() {
+        assertEquals("MG Road NH-44", TvsPacketEncoder.sanitizeForCluster("MG Róad, NH-44 🚗"));
+        assertEquals("NOW: Turn right", TvsPacketEncoder.formatClusterNavText("Turn right", 45));
+        assertEquals("Turn right", TvsPacketEncoder.formatClusterNavText("Turn right", 200));
+    }
 }

@@ -1,7 +1,9 @@
 package com.apache.navbridge.protocol;
 
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.util.Calendar;
+import java.util.regex.Pattern;
 
 /**
  * Pure Java BLE packet encoder for the 2025 TVS Apache RTR 160 2V instrument cluster.
@@ -13,6 +15,7 @@ public final class TvsPacketEncoder {
     public static final int FRAME_LENGTH = 20;
     public static final byte XOR_KEY = (byte) 0xEB;
     public static final byte FOOTER = (byte) 0xFF;
+    private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{Mn}+");
 
     private TvsPacketEncoder() {}
 
@@ -103,13 +106,55 @@ public final class TvsPacketEncoder {
         return encodeTextFrame((byte) 0x53, message, 16, false);
     }
 
+    /**
+     * Prefixes "NOW: " for imminent turns (< 100m) so the rider gets a clear
+     * cue on Line 1 even if the LCD rounds short distances.
+     */
+    public static String formatClusterNavText(String instruction, int distanceMeters) {
+        String base = sanitizeForCluster(instruction);
+        if (distanceMeters > 0 && distanceMeters < 100 && !base.toUpperCase().startsWith("NOW")) {
+            base = base.isEmpty() ? "NOW" : ("NOW: " + base);
+        }
+        return base.length() > 16 ? base.substring(0, 16).trim() : base;
+    }
+
+    /**
+     * Folds accented Latin characters to plain ASCII and strips unsupported
+     * symbols/emojis that render as mojibake on the Apache LCD.
+     */
+    public static String sanitizeForCluster(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        String decomposed = Normalizer.normalize(text, Normalizer.Form.NFD);
+        String noMarks = COMBINING_MARKS.matcher(decomposed).replaceAll("");
+        StringBuilder sb = new StringBuilder(noMarks.length());
+        boolean lastSpace = false;
+        for (int i = 0; i < noMarks.length(); i++) {
+            char ch = noMarks.charAt(i);
+            boolean ok = (ch >= 'A' && ch <= 'Z')
+                    || (ch >= 'a' && ch <= 'z')
+                    || (ch >= '0' && ch <= '9')
+                    || ch == '+' || ch == '-' || ch == '<' || ch == '>' || ch == '^' || ch == ':';
+            if (ok) {
+                sb.append(ch);
+                lastSpace = false;
+            } else if (!lastSpace) {
+                sb.append(' ');
+                lastSpace = true;
+            }
+        }
+        return sb.toString().trim();
+    }
+
     private static byte[] encodeTextFrame(byte dataId, String text, int maxLen, boolean withChecksum) {
         byte[] frame = new byte[FRAME_LENGTH];
         frame[0] = (byte) 0x5B;
         frame[1] = dataId;
 
-        if (text != null && !text.isEmpty()) {
-            byte[] ascii = text.getBytes(StandardCharsets.US_ASCII);
+        String clean = sanitizeForCluster(text);
+        if (!clean.isEmpty()) {
+            byte[] ascii = clean.getBytes(StandardCharsets.US_ASCII);
             int copyLen = Math.min(ascii.length, maxLen);
             System.arraycopy(ascii, 0, frame, 2, copyLen);
         }

@@ -91,6 +91,7 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_ETA_MINUTES = "eta_minutes";
     public static final String EXTRA_TOTAL_METERS = "total_meters";
     public static final String EXTRA_ARROW_OPCODE = "arrow_opcode";
+    public static final String EXTRA_NAV_STATE = "nav_state";
     public static final String EXTRA_ETA_TEXT = "eta_text";
 
     public static final String ACTION_STATUS_UPDATE = "com.apache.navbridge.STATUS_UPDATE";
@@ -248,8 +249,9 @@ public class BleNavigationService extends Service {
                     int etaMin = intent.getIntExtra(EXTRA_ETA_MINUTES, 0);
                     int total = intent.getIntExtra(EXTRA_TOTAL_METERS, dist);
                     int opcode = intent.getIntExtra(EXTRA_ARROW_OPCODE, 0x03);
+                    int navState = intent.getIntExtra(EXTRA_NAV_STATE, 0x01);
                     String etaText = intent.getStringExtra(EXTRA_ETA_TEXT);
-                    sendNavigationFrames(instruction, dist, etaMin, total, opcode, etaText);
+                    sendNavigationFrames(instruction, dist, etaMin, total, opcode, navState, etaText);
                     break;
                 case ACTION_CLEAR_NAV:
                     sendClearNavFrame();
@@ -328,6 +330,7 @@ public class BleNavigationService extends Service {
             int etaMinutes,
             int totalMeters,
             int arrowOpcode,
+            int navState,
             String etaText
     ) {
         if (!routeActive) {
@@ -350,8 +353,9 @@ public class BleNavigationService extends Service {
         lastNavEtaText = etaText != null ? etaText : "";
         lastNavOpcode = arrowOpcode;
         int clusterDist = TvsPacketEncoder.clusterSafeDistance(distanceMeters);
-        byte[] metrics = TvsPacketEncoder.encodeNavMetrics(clusterDist, etaMinutes, totalMeters, arrowOpcode, 0x01);
-        byte[] text = TvsPacketEncoder.encodeNavText(instruction);
+        String clusterText = TvsPacketEncoder.formatClusterNavText(instruction, distanceMeters);
+        byte[] metrics = TvsPacketEncoder.encodeNavMetrics(clusterDist, etaMinutes, totalMeters, arrowOpcode, navState);
+        byte[] text = TvsPacketEncoder.encodeNavText(clusterText);
         lastNavMetricsFrame = metrics;
         lastNavTextFrame = text;
         lastHex = TvsPacketEncoder.bytesToHex(metrics) + "\n" + TvsPacketEncoder.bytesToHex(text);
