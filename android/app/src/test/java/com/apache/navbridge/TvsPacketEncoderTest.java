@@ -1,5 +1,7 @@
 package com.apache.navbridge;
 
+import com.apache.navbridge.manual.ManualChunk;
+import com.apache.navbridge.manual.ManualSearchEngine;
 import com.apache.navbridge.nav.MapsNotificationParser;
 import com.apache.navbridge.nav.NavUpdate;
 import com.apache.navbridge.protocol.ManeuverType;
@@ -7,6 +9,9 @@ import com.apache.navbridge.protocol.TvsPacketEncoder;
 import com.apache.navbridge.protocol.TvsTelemetryDecoder;
 
 import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -105,5 +110,18 @@ public class TvsPacketEncoderTest {
         org.junit.Assert.assertTrue(TvsTelemetryDecoder.decodeInto(wire, snap));
         assertEquals(40, snap.engineTempC);
         assertEquals(12.5, snap.batteryVolts, 0.01);
+    }
+
+    @Test
+    public void testManualSearchEngineBm25AndSynonyms() {
+        List<ManualChunk> chunks = Arrays.asList(
+                new ManualChunk(44, "KNOW YOUR TVS APACHE", "Urban mode max speed is 97 km/h and Sport mode is 107 km/h."),
+                new ManualChunk(121, "TECHNICAL SPECIFICATIONS", "Front tyre pressure 25 psi, Rear tyre pressure Solo 28 psi, Dual 32 psi."),
+                new ManualChunk(99, "MAINTENANCE", "Clean and lubricate the drive chain every 500 km using TRU SPRAY.")
+        );
+        ManualSearchEngine engine = new ManualSearchEngine(chunks);
+        List<ManualSearchEngine.SearchResult> res = engine.search("tire pressure", 3);
+        org.junit.Assert.assertFalse(res.isEmpty());
+        assertEquals(121, res.get(0).page);
     }
 }

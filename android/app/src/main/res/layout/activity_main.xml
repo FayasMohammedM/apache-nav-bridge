@@ -56,6 +56,17 @@
                 android:textStyle="bold" />
 
             <ImageButton
+                android:id="@+id/btnMaintenance"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Bike Care and Manual"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_wrench"
+                android:tint="@color/text_muted" />
+
+            <ImageButton
                 android:id="@+id/btnThemeToggle"
                 android:layout_width="48dp"
                 android:layout_height="48dp"

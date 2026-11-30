@@ -182,16 +182,21 @@ public class MainActivity extends AppCompatActivity {
                 shiftLightView.setRpm(rpm);
                 txtGearBadge.setText(gear == 0 ? "N" : String.valueOf(gear));
                 txtRpmValue.setText(String.format(Locale.US, "%.1fk", rpm / 1000.0));
-                updateFuelBars(fuelBars);
+                updateFuelBars(fuelBars, true);
                 txtTileBatt.setText(batt > 0 ? String.format(Locale.US, "%.1fV", batt) : "--");
+                txtTileBatt.setTextColor(ContextCompat.getColor(
+                        MainActivity.this,
+                        (batt > 0 && batt < 12.0) ? R.color.accent_amber : R.color.text_primary
+                ));
                 txtTileTemp.setText(temp != 0 ? (temp + "°C") : "--");
             } else {
                 speedGaugeView.setSpeed(0);
                 shiftLightView.setRpm(0);
                 txtGearBadge.setText("N");
                 txtRpmValue.setText("0.0k");
-                updateFuelBars(0);
+                updateFuelBars(0, false);
                 txtTileBatt.setText("--");
+                txtTileBatt.setTextColor(ContextCompat.getColor(MainActivity.this, R.color.text_primary));
                 txtTileTemp.setText("--");
             }
 
@@ -252,6 +257,8 @@ public class MainActivity extends AppCompatActivity {
                 ThemeManager.setMode(this, AppCompatDelegate.MODE_NIGHT_YES);
             }
         });
+        findViewById(R.id.btnMaintenance).setOnClickListener(v ->
+                startActivity(new Intent(this, MaintenanceActivity.class)));
         btnSettings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
 
         Button btnTestRight = findViewById(R.id.btnTestRight);
@@ -381,12 +388,15 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void updateFuelBars(int fuelBars) {
+    private void updateFuelBars(int fuelBars, boolean connected) {
         int lit = Math.max(0, Math.min(4, fuelBars));
-        int green = ContextCompat.getColor(this, R.color.accent_green);
+        int litColor = ContextCompat.getColor(
+                this,
+                (connected && lit <= 1) ? R.color.accent_amber : R.color.accent_green
+        );
         int unlit = ContextCompat.getColor(this, R.color.border_subtle);
         for (int i = 0; i < fuelSegments.length; i++) {
-            fuelSegments[i].setBackgroundColor(i < lit ? green : unlit);
+            fuelSegments[i].setBackgroundColor(i < lit ? litColor : unlit);
         }
     }
 

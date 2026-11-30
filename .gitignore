@@ -1,7 +1,8 @@
-# Android bugreport & raw HCI snoop logs (keep private)
+# Android bugreport, raw HCI snoop logs, and local PDF manual (keep private/lightweight)
 *.zip
 *.cfa
 *.log
+*.pdf
 decoded_writes.txt
 
 # Maven & Gradle build outputs

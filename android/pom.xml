@@ -36,6 +36,7 @@
                 <configuration>
                     <includes>
                         <include>com/apache/navbridge/protocol/**/*.java</include>
+                        <include>com/apache/navbridge/manual/**/*.java</include>
                         <include>com/apache/navbridge/nav/NavUpdate.java</include>
                         <include>com/apache/navbridge/nav/MapsNotificationParser.java</include>
                     </includes>
