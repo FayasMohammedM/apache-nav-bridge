@@ -1,0 +1,109 @@
+package com.apache.navbridge;
+
+import com.apache.navbridge.nav.MapsNotificationParser;
+import com.apache.navbridge.nav.NavUpdate;
+import com.apache.navbridge.protocol.ManeuverType;
+import com.apache.navbridge.protocol.TvsPacketEncoder;
+import com.apache.navbridge.protocol.TvsTelemetryDecoder;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+
+public class TvsPacketEncoderTest {
+
+    @Test
+    public void testClearNavMatchesCapture() {
+        byte[] frame = TvsPacketEncoder.encodeClearNav();
+        assertEquals("5A4EEBEBEBEBEBEBEBEBEBEBEBEBEBEBEBEBBCFF", TvsPacketEncoder.bytesToHex(frame));
+    }
+
+    @Test
+    public void testRightTurn200mMatchesCapture() {
+        byte[] frame = TvsPacketEncoder.encodeNavMetrics(200, 234, ManeuverType.RIGHT.getOpcode());
+        assertEquals("5A4EEB23EBEBEBEB01E8EA14EBEBEAEBEBEB4AFF", TvsPacketEncoder.bytesToHex(frame));
+    }
+
+    @Test
+    public void testTurnRightTextMatchesCapture() {
+        byte[] frame = TvsPacketEncoder.encodeNavText("Turn right");
+        assertEquals("5B4FBF9E9985CB99828C839FEBEBEBEBEBEB85FF", TvsPacketEncoder.bytesToHex(frame));
+    }
+
+    @Test
+    public void testClockHeartbeatMatchesCapture() {
+        // 23:09:57 IST, 2026-11-29, 4 bars, statusFlags=0x41
+        byte[] frame = TvsPacketEncoder.encodeClockHeartbeat(11, 9, 57, true, 4, 29, 11, 26, 0x41);
+        assertEquals("5B4AAA93EBEBE0E2D2EADBEFF6E0F1EBEBEBEBFF", TvsPacketEncoder.bytesToHex(frame));
+    }
+
+    @Test
+    public void testSecondarySyncMatchesCapture() {
+        byte[] frame = TvsPacketEncoder.encodeSecondarySync();
+        assertEquals("5AF1EEEEEBE9EBEBEBF6E101EBEAEBEBEBEBEBFF", TvsPacketEncoder.bytesToHex(frame));
+    }
+
+    @Test
+    public void testMapsNotificationParser() {
+        NavUpdate update = MapsNotificationParser.parse(
+                "200 m",
+                "Turn right onto MG Road",
+                "1 min · 234 m · 11:12 PM",
+                ""
+        );
+        assertNotNull(update);
+        assertEquals(200, update.distanceMeters);
+        assertEquals(1, update.etaMinutes);
+        assertEquals(234, update.totalRemainingMeters);
+        assertEquals(ManeuverType.RIGHT, update.maneuver);
+        assertEquals("Turn right", update.instruction);
+    }
+
+    @Test
+    public void testLongRouteAndFallbackManeuver() {
+        NavUpdate update = MapsNotificationParser.parse(
+                "350 m",
+                "MG Road",
+                "1 hr 5 min · 12.3 km · 12:15 PM",
+                "",
+                ManeuverType.LEFT
+        );
+        assertNotNull(update);
+        assertEquals(350, update.distanceMeters);
+        assertEquals(65, update.etaMinutes);
+        assertEquals(12300, update.totalRemainingMeters);
+        assertEquals(ManeuverType.LEFT, update.maneuver);
+
+        byte[] frame = TvsPacketEncoder.encodeNavMetrics(
+                update.distanceMeters, update.etaMinutes, update.totalRemainingMeters,
+                update.maneuver.getOpcode(), 0x01
+        );
+        // Verify XOR'd bytes[4..8]: eta=0x0041 (65), leftM=0x00300C (12300)
+        assertEquals((byte) (0x00 ^ 0xEB), frame[4]);
+        assertEquals((byte) (0x41 ^ 0xEB), frame[5]);
+        assertEquals((byte) (0x00 ^ 0xEB), frame[6]);
+        assertEquals((byte) (0x30 ^ 0xEB), frame[7]);
+        assertEquals((byte) (0x0C ^ 0xEB), frame[8]);
+        assertEquals((byte) (0x00 ^ 0xEB), frame[9]); // LEFT = 0x00
+    }
+
+    @Test
+    public void testTelemetryDecoderFromCapturedFrame() {
+        // Decoded 0x18 frame from bt_hci_20261129_230837_d.cfa:
+        // 5a 18 00 00 00 00 00 22 50 00 f3 7d 00 00 00 00 00 00 ab ff
+        byte[] decoded = new byte[] {
+                0x5A, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22,
+                0x50, 0x00, (byte) 0xF3, 0x7D, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, (byte) 0xAB, (byte) 0xFF
+        };
+        byte[] wire = decoded.clone();
+        for (int i = 2; i <= 18; i++) {
+            wire[i] = (byte) (wire[i] ^ TvsPacketEncoder.XOR_KEY);
+        }
+        TvsTelemetryDecoder.TelemetrySnapshot snap = new TvsTelemetryDecoder.TelemetrySnapshot();
+        org.junit.Assert.assertTrue(TvsTelemetryDecoder.decodeInto(wire, snap));
+        assertEquals(40, snap.engineTempC);
+        assertEquals(12.5, snap.batteryVolts, 0.01);
+    }
+}

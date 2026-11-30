@@ -1,0 +1,463 @@
+package com.apache.navbridge.ble;
+
+import android.annotation.SuppressLint;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothGattCharacteristic;
+import android.bluetooth.BluetoothGattDescriptor;
+import android.bluetooth.BluetoothGattService;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.content.Context;
+import android.content.Intent;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
+
+import com.apache.navbridge.MainActivity;
+import com.apache.navbridge.R;
+import com.apache.navbridge.protocol.TvsPacketEncoder;
+import com.apache.navbridge.protocol.TvsTelemetryDecoder;
+
+import java.util.ArrayDeque;
+import java.util.Queue;
+import java.util.UUID;
+
+/**
+ * Foreground BLE service maintaining the connection to TVS2305250458 (C0:63:80:0A:A9:3A),
+ * sending the 2-second 5B 4A + 5A F1 heartbeat, and writing 5A 4E / 5B 4F navigation frames.
+ */
+public class BleNavigationService extends Service {
+
+    private static final String TAG = "BleNavService";
+    private static final String CHANNEL_ID = "apache_nav_bridge_ble";
+    private static final int NOTIFICATION_ID = 1001;
+
+    public static final String TARGET_MAC = "C0:63:80:0A:A9:3A";
+    public static final UUID TVS_SERVICE_UUID = UUID.fromString("5456534d-5647-5341-5342-454e544f5251");
+    public static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
+    public static final String ACTION_CONNECT = "com.apache.navbridge.ACTION_CONNECT";
+    public static final String ACTION_DISCONNECT = "com.apache.navbridge.ACTION_DISCONNECT";
+    public static final String ACTION_SEND_NAV = "com.apache.navbridge.ACTION_SEND_NAV";
+    public static final String ACTION_CLEAR_NAV = "com.apache.navbridge.ACTION_CLEAR_NAV";
+
+    public static final String EXTRA_INSTRUCTION = "instruction";
+    public static final String EXTRA_DISTANCE_METERS = "distance_meters";
+    public static final String EXTRA_ETA_MINUTES = "eta_minutes";
+    public static final String EXTRA_TOTAL_METERS = "total_meters";
+    public static final String EXTRA_ARROW_OPCODE = "arrow_opcode";
+    public static final String EXTRA_ETA_TEXT = "eta_text";
+
+    public static final String ACTION_STATUS_UPDATE = "com.apache.navbridge.STATUS_UPDATE";
+    public static final String EXTRA_STATE_TEXT = "state_text";
+    public static final String EXTRA_LAST_HEX = "last_hex";
+    public static final String EXTRA_TELEMETRY_TEXT = "telemetry_text";
+    public static final String EXTRA_IS_CONNECTED = "is_connected";
+
+    private static final long HEARTBEAT_INTERVAL_MS = 2000L;
+    private static final long SECONDARY_SYNC_DELAY_MS = 150L;
+    private static final long RECONNECT_DELAY_MS = 3000L;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Queue<byte[]> writeQueue = new ArrayDeque<>();
+    private final TvsTelemetryDecoder.TelemetrySnapshot telemetry = new TvsTelemetryDecoder.TelemetrySnapshot();
+    private boolean gattBusy = false;
+    private boolean autoReconnect = false;
+
+    private BluetoothGatt bluetoothGatt;
+    private BluetoothGattCharacteristic writeChar;
+    private BluetoothGattCharacteristic notifyChar;
+    private PowerManager.WakeLock wakeLock;
+    private boolean isConnected = false;
+    private String lastStateText = "Disconnected";
+    private String lastHex = "-";
+
+    private final Runnable reconnectRunnable = this::connectToBike;
+
+    private final Runnable heartbeatRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isConnected && writeChar != null) {
+                enqueueWrite(TvsPacketEncoder.encodeCurrentClockHeartbeat(4, getPhoneBatteryBars()));
+                handler.postDelayed(() -> {
+                    if (isConnected && writeChar != null) {
+                        enqueueWrite(TvsPacketEncoder.encodeSecondarySync());
+                    }
+                }, SECONDARY_SYNC_DELAY_MS);
+                handler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
+            }
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        startForeground(NOTIFICATION_ID, buildForegroundNotification(lastStateText));
+
+        if (intent != null && intent.getAction() != null) {
+            String action = intent.getAction();
+            switch (action) {
+                case ACTION_CONNECT:
+                    autoReconnect = true;
+                    handler.removeCallbacks(reconnectRunnable);
+                    connectToBike();
+                    break;
+                case ACTION_DISCONNECT:
+                    autoReconnect = false;
+                    handler.removeCallbacks(reconnectRunnable);
+                    disconnectFromBike();
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf();
+                    break;
+                case ACTION_SEND_NAV:
+                    String instruction = intent.getStringExtra(EXTRA_INSTRUCTION);
+                    int dist = intent.getIntExtra(EXTRA_DISTANCE_METERS, 0);
+                    int etaMin = intent.getIntExtra(EXTRA_ETA_MINUTES, 0);
+                    int total = intent.getIntExtra(EXTRA_TOTAL_METERS, dist);
+                    int opcode = intent.getIntExtra(EXTRA_ARROW_OPCODE, 0x03);
+                    sendNavigationFrames(instruction, dist, etaMin, total, opcode);
+                    break;
+                case ACTION_CLEAR_NAV:
+                    sendClearNavFrame();
+                    break;
+            }
+        }
+        return START_STICKY;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void connectToBike() {
+        if (bluetoothGatt != null) {
+            bluetoothGatt.close();
+            bluetoothGatt = null;
+        }
+        BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bm != null ? bm.getAdapter() : null;
+        if (adapter == null || !adapter.isEnabled()) {
+            updateStatus(false, "Bluetooth disabled", lastHex);
+            scheduleReconnect();
+            return;
+        }
+
+        BluetoothDevice device = adapter.getRemoteDevice(TARGET_MAC);
+        updateStatus(false, "Connecting to " + TARGET_MAC + "...", lastHex);
+        bluetoothGatt = device.connectGatt(this, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+        if (bluetoothGatt == null) {
+            scheduleReconnect();
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void disconnectFromBike() {
+        handler.removeCallbacks(heartbeatRunnable);
+        releaseWakeLock();
+        writeQueue.clear();
+        gattBusy = false;
+        isConnected = false;
+        writeChar = null;
+        notifyChar = null;
+        if (bluetoothGatt != null) {
+            bluetoothGatt.disconnect();
+            bluetoothGatt.close();
+            bluetoothGatt = null;
+        }
+        updateStatus(false, "Disconnected", lastHex);
+    }
+
+    private void sendNavigationFrames(
+            String instruction,
+            int distanceMeters,
+            int etaMinutes,
+            int totalMeters,
+            int arrowOpcode
+    ) {
+        byte[] metrics = TvsPacketEncoder.encodeNavMetrics(distanceMeters, etaMinutes, totalMeters, arrowOpcode, 0x01);
+        byte[] text = TvsPacketEncoder.encodeNavText(instruction);
+        lastHex = TvsPacketEncoder.bytesToHex(metrics) + "\n" + TvsPacketEncoder.bytesToHex(text);
+        if (isConnected && writeChar != null) {
+            enqueueWrite(metrics);
+            enqueueWrite(text);
+        }
+        updateStatus(isConnected, lastStateText, lastHex);
+    }
+
+    private void sendClearNavFrame() {
+        byte[] clear = TvsPacketEncoder.encodeClearNav();
+        lastHex = TvsPacketEncoder.bytesToHex(clear);
+        if (isConnected && writeChar != null) {
+            enqueueWrite(clear);
+        }
+        updateStatus(isConnected, lastStateText, lastHex);
+    }
+
+    private void enqueueWrite(byte[] payload) {
+        writeQueue.add(payload);
+        if (!gattBusy) {
+            drainNextWrite();
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void drainNextWrite() {
+        if (bluetoothGatt == null || writeChar == null) {
+            writeQueue.clear();
+            gattBusy = false;
+            return;
+        }
+        byte[] next = writeQueue.poll();
+        if (next == null) {
+            gattBusy = false;
+            return;
+        }
+        gattBusy = true;
+        boolean ok;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            int res = bluetoothGatt.writeCharacteristic(
+                    writeChar,
+                    next,
+                    BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            );
+            ok = (res == android.bluetooth.BluetoothStatusCodes.SUCCESS);
+        } else {
+            writeChar.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            writeChar.setValue(next);
+            ok = bluetoothGatt.writeCharacteristic(writeChar);
+        }
+        if (!ok) {
+            Log.w(TAG, "writeCharacteristic failed immediately");
+            gattBusy = false;
+            drainNextWrite();
+        }
+    }
+
+    private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            if (newState == BluetoothProfile.STATE_CONNECTED) {
+                Log.i(TAG, "Connected to GATT server, discovering services...");
+                updateStatus(false, "Discovering services...", lastHex);
+                gatt.discoverServices();
+            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                Log.i(TAG, "Disconnected from GATT server (status=" + status + ")");
+                handler.post(() -> {
+                    handler.removeCallbacks(heartbeatRunnable);
+                    releaseWakeLock();
+                    writeQueue.clear();
+                    gattBusy = false;
+                    isConnected = false;
+                    writeChar = null;
+                    notifyChar = null;
+                    if (bluetoothGatt != null) {
+                        bluetoothGatt.close();
+                        bluetoothGatt = null;
+                    }
+                    updateStatus(false, "Disconnected (status " + status + ")", lastHex);
+                    scheduleReconnect();
+                });
+            }
+        }
+
+        @SuppressLint("MissingPermission")
+        @Override
+        public void onServicesDiscovered(BluetoothGatt gatt, int status) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                updateStatus(false, "Service discovery failed: " + status, lastHex);
+                return;
+            }
+            BluetoothGattService tvsService = gatt.getService(TVS_SERVICE_UUID);
+            if (tvsService == null) {
+                updateStatus(false, "TVS service not found", lastHex);
+                return;
+            }
+            for (BluetoothGattCharacteristic c : tvsService.getCharacteristics()) {
+                int shortUuid = (int) ((c.getUuid().getMostSignificantBits() >> 32) & 0xFFFF);
+                if (shortUuid == 0x5352) {
+                    writeChar = c;
+                } else if (shortUuid == 0x5354) {
+                    notifyChar = c;
+                }
+            }
+            if (writeChar == null) {
+                updateStatus(false, "Characteristic 0x5352 not found", lastHex);
+                return;
+            }
+
+            if (notifyChar != null) {
+                gatt.setCharacteristicNotification(notifyChar, true);
+                BluetoothGattDescriptor cccd = notifyChar.getDescriptor(CCCD_UUID);
+                if (cccd != null) {
+                    gattBusy = true;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        gatt.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                    } else {
+                        cccd.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
+                        gatt.writeDescriptor(cccd);
+                    }
+                    return;
+                }
+            }
+            onReadyForTraffic();
+        }
+
+        @Override
+        public void onDescriptorWrite(BluetoothGatt gatt, BluetoothGattDescriptor descriptor, int status) {
+            handler.post(() -> {
+                gattBusy = false;
+                onReadyForTraffic();
+            });
+        }
+
+        @Override
+        public void onCharacteristicWrite(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic, int status) {
+            handler.post(BleNavigationService.this::drainNextWrite);
+        }
+
+        @SuppressWarnings("deprecation")
+        @Override
+        public void onCharacteristicChanged(BluetoothGatt gatt, BluetoothGattCharacteristic characteristic) {
+            byte[] val = characteristic.getValue();
+            handleTelemetryFrame(val);
+        }
+
+        @Override
+        public void onCharacteristicChanged(
+                BluetoothGatt gatt,
+                BluetoothGattCharacteristic characteristic,
+                byte[] value
+        ) {
+            handleTelemetryFrame(value);
+        }
+    };
+
+    private void handleTelemetryFrame(byte[] raw) {
+        if (TvsTelemetryDecoder.decodeInto(raw, telemetry)) {
+            handler.post(() -> updateStatus(isConnected, lastStateText, lastHex));
+        }
+    }
+
+    private void scheduleReconnect() {
+        if (autoReconnect) {
+            handler.removeCallbacks(reconnectRunnable);
+            handler.postDelayed(reconnectRunnable, RECONNECT_DELAY_MS);
+        }
+    }
+
+    private void onReadyForTraffic() {
+        isConnected = true;
+        acquireWakeLock();
+        updateStatus(true, "Connected to TVS2305250458", lastHex);
+        handler.removeCallbacks(heartbeatRunnable);
+        handler.post(heartbeatRunnable);
+    }
+
+    private int getPhoneBatteryBars() {
+        BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+        if (bm == null) {
+            return 4;
+        }
+        int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        if (pct <= 0) {
+            return 0;
+        }
+        return Math.min(4, (pct + 24) / 25);
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private void acquireWakeLock() {
+        if (wakeLock == null) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ApacheNavBridge:BleRide");
+                wakeLock.setReferenceCounted(false);
+            }
+        }
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            wakeLock.acquire(30 * 60 * 1000L);
+        }
+    }
+
+    private void releaseWakeLock() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            wakeLock.release();
+        }
+    }
+
+    private void updateStatus(boolean connected, String stateText, String hex) {
+        isConnected = connected;
+        lastStateText = stateText;
+        lastHex = hex;
+
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, buildForegroundNotification(stateText));
+        }
+
+        Intent bc = new Intent(ACTION_STATUS_UPDATE);
+        bc.setPackage(getPackageName());
+        bc.putExtra(EXTRA_IS_CONNECTED, connected);
+        bc.putExtra(EXTRA_STATE_TEXT, stateText);
+        bc.putExtra(EXTRA_LAST_HEX, hex);
+        bc.putExtra(EXTRA_TELEMETRY_TEXT, telemetry.formatSummary());
+        sendBroadcast(bc);
+    }
+
+    private void createNotificationChannel() {
+        NotificationChannel channel = new NotificationChannel(
+                CHANNEL_ID,
+                "Apache BLE Navigation Bridge",
+                NotificationManager.IMPORTANCE_LOW
+        );
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            nm.createNotificationChannel(channel);
+        }
+    }
+
+    private Notification buildForegroundNotification(String status) {
+        Intent openIntent = new Intent(this, MainActivity.class);
+        PendingIntent pi = PendingIntent.getActivity(
+                this,
+                0,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setContentTitle("Apache Nav Bridge")
+                .setContentText(status)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentIntent(pi)
+                .setOngoing(true)
+                .build();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    @Override
+    public void onDestroy() {
+        disconnectFromBike();
+        super.onDestroy();
+    }
+}

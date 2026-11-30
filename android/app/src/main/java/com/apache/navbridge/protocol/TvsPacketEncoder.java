@@ -1,0 +1,191 @@
+package com.apache.navbridge.protocol;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Calendar;
+
+/**
+ * Pure Java BLE packet encoder for the 2025 TVS Apache RTR 160 2V instrument cluster.
+ * Produces 20-byte frames for characteristic 0x5352 with XOR 0xEB obfuscation
+ * and 8-bit 1's-complement checksum on navigation frames (5A 4E / 5B 4F).
+ */
+public final class TvsPacketEncoder {
+
+    public static final int FRAME_LENGTH = 20;
+    public static final byte XOR_KEY = (byte) 0xEB;
+    public static final byte FOOTER = (byte) 0xFF;
+
+    private TvsPacketEncoder() {}
+
+    /**
+     * Encodes the 5A 4E navigation metrics and turn-arrow frame.
+     *
+     * @param distanceToTurnMeters Distance to next turn in meters (0..65535).
+     * @param etaMinutes           Remaining route time in minutes (0..65535).
+     * @param totalRemainingMeters Total remaining route distance in meters (0..16777215).
+     * @param arrowOpcode          Turn arrow opcode (e.g. 0x03 for Right Turn).
+     * @param navState             Navigation state (0x01 active/coming, 0x08 arrived).
+     */
+    public static byte[] encodeNavMetrics(
+            int distanceToTurnMeters,
+            int etaMinutes,
+            int totalRemainingMeters,
+            int arrowOpcode,
+            int navState
+    ) {
+        byte[] frame = new byte[FRAME_LENGTH];
+        frame[0] = (byte) 0x5A;
+        frame[1] = (byte) 0x4E;
+
+        int dist = Math.max(0, Math.min(0xFFFF, distanceToTurnMeters));
+        frame[2] = (byte) ((dist >> 8) & 0xFF);
+        frame[3] = (byte) (dist & 0xFF);
+
+        int mins = Math.max(0, Math.min(0xFFFF, etaMinutes));
+        frame[4] = (byte) ((mins >> 8) & 0xFF);
+        frame[5] = (byte) (mins & 0xFF);
+
+        int leftM = Math.max(0, Math.min(0xFFFFFF, totalRemainingMeters));
+        frame[6] = (byte) ((leftM >> 16) & 0xFF);
+        frame[7] = (byte) ((leftM >> 8) & 0xFF);
+        frame[8] = (byte) (leftM & 0xFF);
+
+        frame[9] = (byte) (arrowOpcode & 0xFF);
+        frame[10] = (byte) 0x01; // 1 text line
+        frame[11] = (byte) 0xFF; // Apache-specific flag verified in capture
+        frame[14] = (byte) (navState & 0xFF);
+
+        return finalizeFrame(frame, true);
+    }
+
+    public static byte[] encodeNavMetrics(int distanceToTurnMeters, int totalRemainingMeters, int arrowOpcode) {
+        return encodeNavMetrics(distanceToTurnMeters, 0, totalRemainingMeters, arrowOpcode, 0x01);
+    }
+
+    /**
+     * Encodes the 5A 4E idle / clear-navigation frame.
+     */
+    public static byte[] encodeClearNav() {
+        byte[] frame = new byte[FRAME_LENGTH];
+        frame[0] = (byte) 0x5A;
+        frame[1] = (byte) 0x4E;
+        return finalizeFrame(frame, true);
+    }
+
+    /**
+     * Encodes the 5B 4F instruction text frame (16-byte ASCII, null-padded).
+     */
+    public static byte[] encodeNavText(String instruction) {
+        byte[] frame = new byte[FRAME_LENGTH];
+        frame[0] = (byte) 0x5B;
+        frame[1] = (byte) 0x4F;
+
+        if (instruction != null && !instruction.isEmpty()) {
+            byte[] ascii = instruction.getBytes(StandardCharsets.US_ASCII);
+            int copyLen = Math.min(ascii.length, 16);
+            System.arraycopy(ascii, 0, frame, 2, copyLen);
+        }
+
+        return finalizeFrame(frame, true);
+    }
+
+    /**
+     * Encodes the 5B 4A clock and phone status heartbeat frame.
+     */
+    public static byte[] encodeClockHeartbeat(
+            int hour12,
+            int minute,
+            int second,
+            boolean isPm,
+            int signalBars,
+            int dayOfMonth,
+            int month1Based,
+            int year2Digit,
+            int statusFlags
+    ) {
+        byte[] frame = new byte[FRAME_LENGTH];
+        frame[0] = (byte) 0x5B;
+        frame[1] = (byte) 0x4A;
+        frame[2] = (byte) (statusFlags & 0xFF);
+        frame[3] = (byte) 0x78;
+        frame[6] = (byte) (hour12 & 0xFF);
+        frame[7] = (byte) (minute & 0xFF);
+        frame[8] = (byte) (second & 0xFF);
+        frame[9] = (byte) (isPm ? 0x01 : 0x00);
+        frame[10] = (byte) 0x30;
+        frame[11] = (byte) Math.max(0, Math.min(4, signalBars));
+        frame[12] = (byte) (dayOfMonth & 0xFF);
+        frame[13] = (byte) (month1Based & 0xFF);
+        frame[14] = (byte) (year2Digit & 0xFF);
+        return finalizeFrame(frame, false);
+    }
+
+    /**
+     * Convenience helper using the device's current wall-clock time,
+     * packing (signalBars << 4) | batteryBars into byte[2].
+     */
+    public static byte[] encodeCurrentClockHeartbeat(int signalBars, int batteryBars) {
+        Calendar cal = Calendar.getInstance();
+        int hour12 = cal.get(Calendar.HOUR);
+        if (hour12 == 0) {
+            hour12 = 12;
+        }
+        int minute = cal.get(Calendar.MINUTE);
+        int second = cal.get(Calendar.SECOND);
+        boolean isPm = cal.get(Calendar.AM_PM) == Calendar.PM;
+        int day = cal.get(Calendar.DAY_OF_MONTH);
+        int month = cal.get(Calendar.MONTH) + 1;
+        int year2 = cal.get(Calendar.YEAR) % 100;
+        int sig = Math.max(0, Math.min(4, signalBars));
+        int batt = Math.max(0, Math.min(4, batteryBars));
+        int statusFlags = (sig << 4) | batt;
+        return encodeClockHeartbeat(hour12, minute, second, isPm, sig, day, month, year2, statusFlags);
+    }
+
+    /**
+     * Encodes the constant 5A F1 secondary sync frame sent ~150 ms after 5B 4A.
+     */
+    public static byte[] encodeSecondarySync() {
+        byte[] frame = new byte[FRAME_LENGTH];
+        frame[0] = (byte) 0x5A;
+        frame[1] = (byte) 0xF1;
+        frame[2] = (byte) 0x05;
+        frame[3] = (byte) 0x05;
+        frame[5] = (byte) 0x02;
+        frame[9] = (byte) 0x1D;
+        frame[10] = (byte) 0x0A;
+        frame[11] = (byte) 0xEA;
+        frame[13] = (byte) 0x01;
+        return finalizeFrame(frame, false);
+    }
+
+    /**
+     * Computes optional 1's-complement checksum on decoded bytes[0..17],
+     * XORs bytes[2..18] with 0xEB, and sets byte[19] = 0xFF.
+     */
+    private static byte[] finalizeFrame(byte[] decoded, boolean withChecksum) {
+        if (withChecksum) {
+            int sum = 0;
+            for (int i = 0; i < 18; i++) {
+                sum += (decoded[i] & 0xFF);
+            }
+            decoded[18] = (byte) ((~sum) & 0xFF);
+        }
+
+        byte[] wire = new byte[FRAME_LENGTH];
+        wire[0] = decoded[0];
+        wire[1] = decoded[1];
+        for (int i = 2; i <= 18; i++) {
+            wire[i] = (byte) (decoded[i] ^ XOR_KEY);
+        }
+        wire[19] = FOOTER;
+        return wire;
+    }
+
+    public static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format("%02X", b & 0xFF));
+        }
+        return sb.toString();
+    }
+}

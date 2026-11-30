@@ -1,0 +1,23 @@
+# Android bugreport & raw HCI snoop logs (keep private)
+*.zip
+*.cfa
+*.log
+decoded_writes.txt
+
+# Maven & Gradle build outputs
+android/target/
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.ap_
+*.aab
+
+# IDE / OS / Python
+__pycache__/
+*.pyc
+.idea/
+*.iml
+local.properties
+.DS_Store
+Thumbs.db
