@@ -15,6 +15,9 @@ Lightweight, open-source Android companion app (pure Java) that mirrors live **G
   - **Route Progress Bar** (`RouteProgressView`) + racing-stripe navigation card
   - **Arrival Summary** (`CheckeredFlagView` + Distance, Time, Avg/Top Speed)
   - In-app **System / Light / Dark** theme toggle + bonded bike MAC picker in Settings
+- **Bike Care & Offline Owner's Manual (`MaintenanceActivity`):**
+  - Exact 40-item Periodic Maintenance Schedule & Recommended Lubricants loaded from the 2025 Apache RTR 160 2V Owner's Manual (`assets/maintenance_schedule.json`), with odometer-based service stage detection and interval **Done** tracking.
+  - 100% offline BM25 search across all 123 content pages (`assets/manual_chunks.json`) with synonym support, expandable full-page text, and keyword highlighting.
 - **Background Reliability:** Foreground `connectedDevice` service, 3-second auto-reconnect, BLE write watchdog, telemetry throttling, and `PARTIAL_WAKE_LOCK` renewal.
 
 ---
@@ -42,14 +45,18 @@ apache-nav-bridge/
     ├── pom.xml                       # Maven build for pure-Java protocol/parser unit tests
     ├── build.gradle / settings.gradle
     └── app/src/
-        ├── main/java/com/apache/navbridge/
-        │   ├── MainActivity.java
-        │   ├── SettingsActivity.java
-        │   ├── NavBridgeApp.java
-        │   ├── ble/BleNavigationService.java
-        │   ├── nav/                  # MapsNotificationListener, Parser, IconClassifier
-        │   ├── protocol/             # TvsPacketEncoder, TvsTelemetryDecoder, ManeuverType
-        │   └── ui/                   # ShiftLightView, SpeedGaugeView, RouteProgressView, CheckeredFlagView, ThemeManager
+        ├── main/
+        │   ├── assets/               # manual_chunks.json, maintenance_schedule.json
+        │   └── java/com/apache/navbridge/
+        │       ├── MainActivity.java
+        │       ├── MaintenanceActivity.java
+        │       ├── SettingsActivity.java
+        │       ├── NavBridgeApp.java
+        │       ├── ble/BleNavigationService.java
+        │       ├── manual/           # ManualChunk, ManualSearchEngine (BM25)
+        │       ├── nav/              # MapsNotificationListener, Parser, IconClassifier
+        │       ├── protocol/         # TvsPacketEncoder, TvsTelemetryDecoder, ManeuverType
+        │       └── ui/               # ShiftLightView, SpeedGaugeView, RouteProgressView, CheckeredFlagView, ThemeManager
         └── test/java/com/apache/navbridge/TvsPacketEncoderTest.java
 ```
 

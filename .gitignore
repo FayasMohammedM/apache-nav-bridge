@@ -10,6 +10,7 @@ android/target/
 android/.gradle/
 android/build/
 android/app/build/
+dist/
 *.apk
 *.ap_
 *.aab
