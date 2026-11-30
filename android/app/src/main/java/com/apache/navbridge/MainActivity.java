@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -13,6 +14,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -20,6 +22,7 @@ import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
@@ -28,6 +31,7 @@ import com.apache.navbridge.protocol.ManeuverType;
 import com.apache.navbridge.ui.RouteProgressView;
 import com.apache.navbridge.ui.ShiftLightView;
 import com.apache.navbridge.ui.SpeedGaugeView;
+import com.apache.navbridge.ui.ThemeManager;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -71,6 +75,8 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout debugContainer;
     private Button btnConnectToggle;
     private Button btnNotifSettings;
+    private ImageButton btnThemeToggle;
+    private ImageButton btnSettings;
 
     private boolean isConnected = false;
     private int currentTestOpcode = ManeuverType.RIGHT.getOpcode();
@@ -235,6 +241,17 @@ public class MainActivity extends AppCompatActivity {
         debugContainer = findViewById(R.id.debugContainer);
         btnConnectToggle = findViewById(R.id.btnConnectToggle);
         btnNotifSettings = findViewById(R.id.btnNotifSettings);
+        btnThemeToggle = findViewById(R.id.btnThemeToggle);
+        btnSettings = findViewById(R.id.btnSettings);
+
+        btnThemeToggle.setOnClickListener(v -> {
+            if (isNightModeActive()) {
+                ThemeManager.setMode(this, AppCompatDelegate.MODE_NIGHT_NO);
+            } else {
+                ThemeManager.setMode(this, AppCompatDelegate.MODE_NIGHT_YES);
+            }
+        });
+        btnSettings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
 
         Button btnTestRight = findViewById(R.id.btnTestRight);
         Button btnClearNav = findViewById(R.id.btnClearNav);
@@ -290,6 +307,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateThemeToggleIcon();
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
                 .contains(getPackageName());
         btnNotifSettings.setText(listenerEnabled ? "Maps: Enabled" : "Enable Maps");
@@ -306,6 +324,21 @@ public class MainActivity extends AppCompatActivity {
         } else {
             registerReceiver(statusReceiver, filter);
         }
+
+        if (BleNavigationService.isRunning()) {
+            Intent query = new Intent(this, BleNavigationService.class);
+            query.setAction(BleNavigationService.ACTION_QUERY_STATE);
+            startService(query);
+        }
+    }
+
+    private boolean isNightModeActive() {
+        int nightMask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return nightMask == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void updateThemeToggleIcon() {
+        btnThemeToggle.setImageResource(isNightModeActive() ? R.drawable.ic_sun : R.drawable.ic_moon);
     }
 
     @Override
@@ -339,6 +372,11 @@ public class MainActivity extends AppCompatActivity {
         if (arrivalCard.getVisibility() == View.VISIBLE) {
             arrivalCard.setVisibility(View.GONE);
             navCard.setVisibility(View.VISIBLE);
+            if (BleNavigationService.isRunning()) {
+                Intent dismiss = new Intent(this, BleNavigationService.class);
+                dismiss.setAction(BleNavigationService.ACTION_DISMISS_ARRIVAL);
+                startService(dismiss);
+            }
         }
     }
 

@@ -54,6 +54,14 @@ public class BleNavigationService extends Service {
     public static final String ACTION_DISCONNECT = "com.apache.navbridge.ACTION_DISCONNECT";
     public static final String ACTION_SEND_NAV = "com.apache.navbridge.ACTION_SEND_NAV";
     public static final String ACTION_CLEAR_NAV = "com.apache.navbridge.ACTION_CLEAR_NAV";
+    public static final String ACTION_QUERY_STATE = "com.apache.navbridge.ACTION_QUERY_STATE";
+    public static final String ACTION_DISMISS_ARRIVAL = "com.apache.navbridge.ACTION_DISMISS_ARRIVAL";
+
+    private static volatile boolean serviceRunning = false;
+
+    public static boolean isRunning() {
+        return serviceRunning;
+    }
 
     public static final String EXTRA_INSTRUCTION = "instruction";
     public static final String EXTRA_DISTANCE_METERS = "distance_meters";
@@ -115,6 +123,12 @@ public class BleNavigationService extends Service {
     private int speedSamplesCount = 0;
     private int topSpeedKmh = 0;
 
+    private boolean arrivalShowing = false;
+    private int lastArrivalDistM = 0;
+    private long lastArrivalTimeSec = 0L;
+    private int lastArrivalAvgSpd = 0;
+    private int lastArrivalTopSpd = 0;
+
     private final Runnable reconnectRunnable = this::connectToBike;
 
     private final Runnable speedSamplerRunnable = new Runnable() {
@@ -150,6 +164,7 @@ public class BleNavigationService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        serviceRunning = true;
         createNotificationChannel();
     }
 
@@ -183,6 +198,15 @@ public class BleNavigationService extends Service {
                     break;
                 case ACTION_CLEAR_NAV:
                     sendClearNavFrame();
+                    break;
+                case ACTION_QUERY_STATE:
+                    updateStatus(isConnected, lastStateText, lastHex);
+                    if (arrivalShowing) {
+                        broadcastArrivalSummary();
+                    }
+                    break;
+                case ACTION_DISMISS_ARRIVAL:
+                    arrivalShowing = false;
                     break;
             }
         }
@@ -238,6 +262,7 @@ public class BleNavigationService extends Service {
             String etaText
     ) {
         if (!routeActive) {
+            arrivalShowing = false;
             routeActive = true;
             routeStartMeters = Math.max(totalMeters, distanceMeters);
             routeStartTimeMs = System.currentTimeMillis();
@@ -289,14 +314,23 @@ public class BleNavigationService extends Service {
         updateStatus(isConnected, lastStateText, lastHex);
 
         if (wasActive) {
-            Intent arrived = new Intent(ACTION_RIDE_ARRIVED);
-            arrived.setPackage(getPackageName());
-            arrived.putExtra(EXTRA_SUMMARY_DIST_M, summaryDist);
-            arrived.putExtra(EXTRA_SUMMARY_TIME_SEC, summaryTimeSec);
-            arrived.putExtra(EXTRA_SUMMARY_AVG_SPD, summaryAvg);
-            arrived.putExtra(EXTRA_SUMMARY_TOP_SPD, summaryTop);
-            sendBroadcast(arrived);
+            arrivalShowing = true;
+            lastArrivalDistM = summaryDist;
+            lastArrivalTimeSec = summaryTimeSec;
+            lastArrivalAvgSpd = summaryAvg;
+            lastArrivalTopSpd = summaryTop;
+            broadcastArrivalSummary();
         }
+    }
+
+    private void broadcastArrivalSummary() {
+        Intent arrived = new Intent(ACTION_RIDE_ARRIVED);
+        arrived.setPackage(getPackageName());
+        arrived.putExtra(EXTRA_SUMMARY_DIST_M, lastArrivalDistM);
+        arrived.putExtra(EXTRA_SUMMARY_TIME_SEC, lastArrivalTimeSec);
+        arrived.putExtra(EXTRA_SUMMARY_AVG_SPD, lastArrivalAvgSpd);
+        arrived.putExtra(EXTRA_SUMMARY_TOP_SPD, lastArrivalTopSpd);
+        sendBroadcast(arrived);
     }
 
     private void enqueueWrite(byte[] payload) {
@@ -559,6 +593,7 @@ public class BleNavigationService extends Service {
 
     @Override
     public void onDestroy() {
+        serviceRunning = false;
         disconnectFromBike();
         super.onDestroy();
     }
