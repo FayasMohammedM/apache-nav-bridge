@@ -310,10 +310,14 @@ public class MainActivity extends AppCompatActivity {
         btnSendOpcode.setOnClickListener(v ->
                 sendTestNav("Test op 0x" + String.format("%02X", currentTestOpcode), 150, 200, currentTestOpcode));
 
-        findViewById(R.id.btnDist50).setOnClickListener(v -> sendTestNav("Turn right", 50, 50, currentTestOpcode));
-        findViewById(R.id.btnDist100).setOnClickListener(v -> sendTestNav("Turn right", 100, 100, currentTestOpcode));
-        findViewById(R.id.btnDist150).setOnClickListener(v -> sendTestNav("Turn right", 150, 150, currentTestOpcode));
-        findViewById(R.id.btnDist200).setOnClickListener(v -> sendTestNav("Turn right", 200, 200, currentTestOpcode));
+        findViewById(R.id.btnDist50).setOnClickListener(v -> sendTestNav("Turn right", 50, 50, currentTestOpcode, true));
+        findViewById(R.id.btnDist100).setOnClickListener(v -> sendTestNav("Turn right", 100, 100, currentTestOpcode, true));
+        findViewById(R.id.btnDist150).setOnClickListener(v -> sendTestNav("Turn right", 150, 150, currentTestOpcode, true));
+        findViewById(R.id.btnDist200).setOnClickListener(v -> sendTestNav("Turn right", 200, 200, currentTestOpcode, true));
+        findViewById(R.id.btnDist9).setOnClickListener(v -> sendTestNav("Turn right", 9, 9, currentTestOpcode, true));
+        findViewById(R.id.btnDist12).setOnClickListener(v -> sendTestNav("Turn right", 12, 12, currentTestOpcode, true));
+        findViewById(R.id.btnDist33).setOnClickListener(v -> sendTestNav("Turn right", 33, 33, currentTestOpcode, true));
+        findViewById(R.id.btnDist65).setOnClickListener(v -> sendTestNav("Turn right", 65, 65, currentTestOpcode, true));
         Button btnNavState = findViewById(R.id.btnNavStateCycle);
         btnNavState.setOnClickListener(v -> {
             if (currentTestNavState == 0x01) {
@@ -447,6 +451,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void sendTestNav(String text, int distMeters, int totalMeters, int opcode) {
+        sendTestNav(text, distMeters, totalMeters, opcode, false);
+    }
+
+    private void sendTestNav(String text, int distMeters, int totalMeters, int opcode, boolean rawDistance) {
         Intent intent = new Intent(this, BleNavigationService.class);
         intent.setAction(BleNavigationService.ACTION_SEND_NAV);
         intent.putExtra(BleNavigationService.EXTRA_INSTRUCTION, text);
@@ -454,6 +462,7 @@ public class MainActivity extends AppCompatActivity {
         intent.putExtra(BleNavigationService.EXTRA_TOTAL_METERS, totalMeters);
         intent.putExtra(BleNavigationService.EXTRA_ARROW_OPCODE, opcode);
         intent.putExtra(BleNavigationService.EXTRA_NAV_STATE, currentTestNavState);
+        intent.putExtra(BleNavigationService.EXTRA_RAW_DISTANCE, rawDistance);
         startForegroundService(intent);
     }
 

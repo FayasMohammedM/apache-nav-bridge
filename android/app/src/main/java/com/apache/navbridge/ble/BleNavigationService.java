@@ -92,6 +92,7 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_TOTAL_METERS = "total_meters";
     public static final String EXTRA_ARROW_OPCODE = "arrow_opcode";
     public static final String EXTRA_NAV_STATE = "nav_state";
+    public static final String EXTRA_RAW_DISTANCE = "raw_distance";
     public static final String EXTRA_ETA_TEXT = "eta_text";
 
     public static final String ACTION_STATUS_UPDATE = "com.apache.navbridge.STATUS_UPDATE";
@@ -250,8 +251,9 @@ public class BleNavigationService extends Service {
                     int total = intent.getIntExtra(EXTRA_TOTAL_METERS, dist);
                     int opcode = intent.getIntExtra(EXTRA_ARROW_OPCODE, 0x03);
                     int navState = intent.getIntExtra(EXTRA_NAV_STATE, 0x01);
+                    boolean rawDist = intent.getBooleanExtra(EXTRA_RAW_DISTANCE, false);
                     String etaText = intent.getStringExtra(EXTRA_ETA_TEXT);
-                    sendNavigationFrames(instruction, dist, etaMin, total, opcode, navState, etaText);
+                    sendNavigationFrames(instruction, dist, etaMin, total, opcode, navState, rawDist, etaText);
                     break;
                 case ACTION_CLEAR_NAV:
                     sendClearNavFrame();
@@ -331,6 +333,7 @@ public class BleNavigationService extends Service {
             int totalMeters,
             int arrowOpcode,
             int navState,
+            boolean rawDistance,
             String etaText
     ) {
         if (!routeActive) {
@@ -352,7 +355,9 @@ public class BleNavigationService extends Service {
         lastNavTotalM = totalMeters;
         lastNavEtaText = etaText != null ? etaText : "";
         lastNavOpcode = arrowOpcode;
-        int clusterDist = TvsPacketEncoder.clusterSafeDistance(distanceMeters);
+        int clusterDist = rawDistance
+                ? Math.max(0, distanceMeters)
+                : TvsPacketEncoder.clusterSafeDistance(distanceMeters);
         String clusterText = TvsPacketEncoder.formatClusterNavText(instruction, distanceMeters);
         byte[] metrics = TvsPacketEncoder.encodeNavMetrics(clusterDist, etaMinutes, totalMeters, arrowOpcode, navState);
         byte[] text = TvsPacketEncoder.encodeNavText(clusterText);
