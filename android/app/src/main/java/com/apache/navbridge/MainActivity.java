@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat;
 
 import com.apache.navbridge.ble.BleNavigationService;
 import com.apache.navbridge.protocol.ManeuverType;
+import com.apache.navbridge.protocol.TvsPacketEncoder;
 import com.apache.navbridge.ui.RouteProgressView;
 import com.apache.navbridge.ui.ShiftLightView;
 import com.apache.navbridge.ui.SpeedGaugeView;
@@ -143,9 +144,10 @@ public class MainActivity extends AppCompatActivity {
 
             if (navDist >= 0) {
                 hideArrivalCard();
-                txtNavDistance.setText(navDist >= 1000
-                        ? String.format(Locale.US, "%.1f km", navDist / 1000.0)
-                        : (navDist + " m"));
+                int displayDist = TvsPacketEncoder.stepDisplayDistance(navDist);
+                txtNavDistance.setText(displayDist >= 1000
+                        ? String.format(Locale.US, "%.1f km", displayDist / 1000.0)
+                        : (displayDist + " m"));
                 txtNavInstruction.setText(navInstr != null ? navInstr : "Navigating");
                 imgNavArrow.setImageResource(arrowDrawableForOpcode(navOp));
                 txtNavOpcodeTag.setText(String.format("0x%02X", navOp));

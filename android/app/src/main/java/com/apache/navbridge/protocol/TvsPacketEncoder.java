@@ -107,12 +107,37 @@ public final class TvsPacketEncoder {
     }
 
     /**
-     * Prefixes "NOW: " for imminent turns (< 100m) so the rider gets a clear
-     * cue on Line 1 even if the LCD rounds short distances.
+     * Rounds distance for clean rider countdown:
+     * - 1..20m: 1m steps (20, 19, 18...)
+     * - 21..50m: 5m steps (50, 45, 40, 35, 30, 25)
+     * - >50m: exact meters
+     */
+    public static int stepDisplayDistance(int distanceMeters) {
+        if (distanceMeters <= 0) {
+            return 0;
+        }
+        if (distanceMeters <= 20) {
+            return distanceMeters;
+        }
+        if (distanceMeters <= 50) {
+            return (distanceMeters / 5) * 5;
+        }
+        return distanceMeters;
+    }
+
+    /**
+     * Formats Line 1 (5B 4F) text for the cluster:
+     * - 1..50m: shows stepped countdown ("45m Turn right", "18m Turn right")
+     *   because the LCD's numeric Line 2 holds at 100m under 100m.
+     * - 51..99m: prefixes "NOW: "
      */
     public static String formatClusterNavText(String instruction, int distanceMeters) {
         String base = sanitizeForCluster(instruction);
-        if (distanceMeters > 0 && distanceMeters < 100 && !base.toUpperCase().startsWith("NOW")) {
+        int stepped = stepDisplayDistance(distanceMeters);
+        if (stepped > 0 && stepped <= 50) {
+            String prefix = stepped + "m ";
+            base = base.isEmpty() ? (stepped + "m") : (prefix + base);
+        } else if (distanceMeters > 50 && distanceMeters < 100 && !base.toUpperCase().startsWith("NOW")) {
             base = base.isEmpty() ? "NOW" : ("NOW: " + base);
         }
         return base.length() > 16 ? base.substring(0, 16).trim() : base;
