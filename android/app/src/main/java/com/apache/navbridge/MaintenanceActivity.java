@@ -13,16 +13,22 @@ import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
 import com.apache.navbridge.manual.ManualChunk;
 import com.apache.navbridge.manual.ManualSearchEngine;
+import com.apache.navbridge.manual.ServiceHistoryEntry;
+import com.apache.navbridge.manual.ServiceHistoryStore;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.button.MaterialButtonToggleGroup;
 
@@ -32,8 +38,11 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -47,6 +56,20 @@ public class MaintenanceActivity extends AppCompatActivity {
 
     private static final String PREFS_NAME = "apache_nav_prefs";
     private static final String KEY_ODO_KM = "odo_km";
+    private static final String KEY_SERVICE_HISTORY = "service_history_v1";
+
+    private static final String[] SERVICE_TYPES = new String[]{
+            "1st Free Service (500-750 km)",
+            "2nd Free Service (2,500-3,000 km)",
+            "3rd Free Service (5,000-6,000 km)",
+            "4th Free Service (8,500-9,000 km)",
+            "5th Free Service (11,500-12,000 km)",
+            "Paid Service (3,000 km)",
+            "Paid Service (6,000 km)",
+            "Drive Chain Clean & Lube",
+            "Oil & Filter Change",
+            "Custom / Repair"
+    };
 
     private static final class TrackerItem {
         final String key;
@@ -118,7 +141,10 @@ public class MaintenanceActivity extends AppCompatActivity {
     private LinearLayout lubricantsContainer;
 
     private View panelService;
+    private View panelHistory;
     private View panelManual;
+    private TextView txtHistorySummary;
+    private LinearLayout historyListContainer;
     private EditText edtManualQuery;
     private TextView txtManualStatus;
     private LinearLayout manualResultsContainer;
@@ -141,7 +167,10 @@ public class MaintenanceActivity extends AppCompatActivity {
         findViewById(R.id.btnMaintBack).setOnClickListener(v -> finish());
 
         panelService = findViewById(R.id.panelService);
+        panelHistory = findViewById(R.id.panelHistory);
         panelManual = findViewById(R.id.panelManual);
+        txtHistorySummary = findViewById(R.id.txtHistorySummary);
+        historyListContainer = findViewById(R.id.historyListContainer);
         edtOdoKm = findViewById(R.id.edtOdoKm);
         serviceListContainer = findViewById(R.id.serviceListContainer);
         txtStageHeader = findViewById(R.id.txtStageHeader);
@@ -177,10 +206,13 @@ public class MaintenanceActivity extends AppCompatActivity {
         MaterialButtonToggleGroup tabGroup = findViewById(R.id.maintTabGroup);
         tabGroup.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
             if (!isChecked) return;
-            boolean showService = (checkedId == R.id.btnTabService);
-            panelService.setVisibility(showService ? View.VISIBLE : View.GONE);
-            panelManual.setVisibility(showService ? View.GONE : View.VISIBLE);
+            panelService.setVisibility(checkedId == R.id.btnTabService ? View.VISIBLE : View.GONE);
+            panelHistory.setVisibility(checkedId == R.id.btnTabHistory ? View.VISIBLE : View.GONE);
+            panelManual.setVisibility(checkedId == R.id.btnTabManual ? View.VISIBLE : View.GONE);
         });
+
+        findViewById(R.id.btnAddServiceRecord).setOnClickListener(v -> showAddServiceDialog());
+        renderServiceHistory();
 
         setupQuickChips();
         findViewById(R.id.btnManualSearch).setOnClickListener(v -> runSearch(edtManualQuery.getText().toString()));
@@ -358,9 +390,19 @@ public class MaintenanceActivity extends AppCompatActivity {
                         .putInt(KEY_ODO_KM, odo)
                         .putInt("last_done_" + item.key, odo)
                         .apply();
+                appendHistoryEntry(new ServiceHistoryEntry(
+                        String.valueOf(System.currentTimeMillis()),
+                        todayStr(),
+                        odo,
+                        item.title,
+                        "Action: " + item.action + " (Interval " + item.intervalKm + " km)",
+                        0,
+                        "",
+                        "Logged from interval tracker"
+                ));
                 renderServiceList();
                 renderStageChecklist();
-                Toast.makeText(this, item.title + " marked done at " + odo + " km", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, item.title + " logged in History at " + odo + " km", Toast.LENGTH_SHORT).show();
             });
 
             row.addView(textCol);
@@ -560,6 +602,211 @@ public class MaintenanceActivity extends AppCompatActivity {
             }
         }
         return ssb;
+    }
+
+    private String todayStr() {
+        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+    }
+
+    private List<ServiceHistoryEntry> loadHistory() {
+        return ServiceHistoryStore.deserialize(prefs.getString(KEY_SERVICE_HISTORY, ""));
+    }
+
+    private void saveHistory(List<ServiceHistoryEntry> entries) {
+        prefs.edit().putString(KEY_SERVICE_HISTORY, ServiceHistoryStore.serialize(entries)).apply();
+    }
+
+    private void appendHistoryEntry(ServiceHistoryEntry entry) {
+        List<ServiceHistoryEntry> list = loadHistory();
+        list.add(0, entry); // newest first
+        saveHistory(list);
+        renderServiceHistory();
+    }
+
+    private void showAddServiceDialog() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        form.setPadding(pad, pad, pad, pad);
+        sv.addView(form);
+
+        Spinner spType = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, SERVICE_TYPES);
+        spType.setAdapter(adapter);
+        form.addView(spType);
+
+        EditText edtDate = makeDialogField("Date (YYYY-MM-DD)", todayStr(), android.text.InputType.TYPE_CLASS_TEXT);
+        int currentOdo = parseOdoInput();
+        EditText edtOdo = makeDialogField("Odometer (km)", currentOdo > 0 ? String.valueOf(currentOdo) : "", android.text.InputType.TYPE_CLASS_NUMBER);
+        EditText edtWork = makeDialogField("Work Done / Parts Changed", "", android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText edtCenter = makeDialogField("Service Center / Workshop (optional)", "", android.text.InputType.TYPE_CLASS_TEXT);
+        EditText edtCost = makeDialogField("Total Cost in INR (optional)", "", android.text.InputType.TYPE_CLASS_NUMBER);
+        EditText edtNotes = makeDialogField("Notes (optional)", "", android.text.InputType.TYPE_CLASS_TEXT);
+
+        form.addView(edtDate);
+        form.addView(edtOdo);
+        form.addView(edtWork);
+        form.addView(edtCenter);
+        form.addView(edtCost);
+        form.addView(edtNotes);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Add Service Record")
+                .setView(sv)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    String date = edtDate.getText().toString().trim();
+                    if (date.isEmpty()) date = todayStr();
+                    int odo = safeParseInt(edtOdo.getText().toString(), currentOdo);
+                    int cost = safeParseInt(edtCost.getText().toString(), 0);
+                    String type = spType.getSelectedItem() != null ? spType.getSelectedItem().toString() : "Custom";
+                    String work = edtWork.getText().toString().trim();
+                    if (work.isEmpty()) work = type;
+                    String center = edtCenter.getText().toString().trim();
+                    String notes = edtNotes.getText().toString().trim();
+
+                    appendHistoryEntry(new ServiceHistoryEntry(
+                            String.valueOf(System.currentTimeMillis()),
+                            date, odo, type, work, cost, center, notes
+                    ));
+                    if (odo > currentOdo) {
+                        prefs.edit().putInt(KEY_ODO_KM, odo).apply();
+                        edtOdoKm.setText(String.valueOf(odo));
+                        renderServiceList();
+                        renderStageChecklist();
+                    }
+                    Toast.makeText(this, "Service record saved", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private EditText makeDialogField(String hint, String initial, int inputType) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        if (initial != null && !initial.isEmpty()) {
+            et.setText(initial);
+        }
+        et.setInputType(inputType);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.topMargin = dp(8);
+        et.setLayoutParams(lp);
+        return et;
+    }
+
+    private int safeParseInt(String s, int fallback) {
+        try {
+            String t = s.trim();
+            return t.isEmpty() ? fallback : Math.max(0, Integer.parseInt(t));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private void renderServiceHistory() {
+        List<ServiceHistoryEntry> entries = loadHistory();
+        int totalCost = ServiceHistoryStore.totalCost(entries);
+        txtHistorySummary.setText(entries.size() + " record(s) · Total spent ₹" + totalCost);
+        historyListContainer.removeAllViews();
+
+        if (entries.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("No service records yet. Tap \"+ Add Service Record\" above or tap \"Done\" on any maintenance item.");
+            empty.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            historyListContainer.addView(empty);
+            return;
+        }
+
+        int pad = dp(12);
+        for (int i = 0; i < entries.size(); i++) {
+            ServiceHistoryEntry e = entries.get(i);
+            final int index = i;
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card);
+            card.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+
+            TextView title = new TextView(this);
+            title.setText(e.serviceType);
+            title.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView costBadge = new TextView(this);
+            costBadge.setText(e.costInr > 0 ? ("₹" + e.costInr) : (e.odoKm + " km"));
+            costBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_red));
+            costBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            costBadge.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            topRow.addView(title);
+            topRow.addView(costBadge);
+            card.addView(topRow);
+
+            TextView meta = new TextView(this);
+            StringBuilder metaText = new StringBuilder(e.date + " · " + e.odoKm + " km");
+            if (!e.serviceCenter.isEmpty()) {
+                metaText.append(" · ").append(e.serviceCenter);
+            }
+            meta.setText(metaText.toString());
+            meta.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            meta.setPadding(0, dp(2), 0, dp(4));
+            card.addView(meta);
+
+            if (!e.workDone.isEmpty()) {
+                TextView work = new TextView(this);
+                work.setText("Work: " + e.workDone);
+                work.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
+                work.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                card.addView(work);
+            }
+
+            if (!e.notes.isEmpty()) {
+                TextView notes = new TextView(this);
+                notes.setText("Note: " + e.notes);
+                notes.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+                notes.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                notes.setPadding(0, dp(2), 0, 0);
+                card.addView(notes);
+            }
+
+            TextView deleteLink = new TextView(this);
+            deleteLink.setText("Delete");
+            deleteLink.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            deleteLink.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            deleteLink.setPadding(0, dp(8), 0, 0);
+            deleteLink.setOnClickListener(v -> new AlertDialog.Builder(this)
+                    .setTitle("Delete Record?")
+                    .setMessage("Remove \"" + e.serviceType + "\" (" + e.date + ")?")
+                    .setPositiveButton("Delete", (d, w) -> {
+                        List<ServiceHistoryEntry> updated = loadHistory();
+                        if (index >= 0 && index < updated.size()) {
+                            updated.remove(index);
+                            saveHistory(updated);
+                            renderServiceHistory();
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show());
+            card.addView(deleteLink);
+
+            historyListContainer.addView(card);
+        }
     }
 
     private int dp(int v) {

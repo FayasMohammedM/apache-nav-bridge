@@ -2,6 +2,8 @@ package com.apache.navbridge;
 
 import com.apache.navbridge.manual.ManualChunk;
 import com.apache.navbridge.manual.ManualSearchEngine;
+import com.apache.navbridge.manual.ServiceHistoryEntry;
+import com.apache.navbridge.manual.ServiceHistoryStore;
 import com.apache.navbridge.nav.MapsNotificationParser;
 import com.apache.navbridge.nav.NavUpdate;
 import com.apache.navbridge.protocol.ManeuverType;
@@ -166,5 +168,19 @@ public class TvsPacketEncoderTest {
         assertEquals("18m Turn right", TvsPacketEncoder.formatClusterNavText("Turn right", 18));
         assertEquals("NOW: Turn right", TvsPacketEncoder.formatClusterNavText("Turn right", 75));
         assertEquals("Turn right", TvsPacketEncoder.formatClusterNavText("Turn right", 200));
+    }
+
+    @Test
+    public void testServiceHistoryStoreRoundTrip() {
+        List<ServiceHistoryEntry> entries = Arrays.asList(
+                new ServiceHistoryEntry("1", "2026-12-06", 2550, "2nd Free Service", "Oil top-up\nChain lube", 650, "TVS Main Dealer", "Smooth"),
+                new ServiceHistoryEntry("2", "2026-11-01", 650, "1st Free Service", "TRU4 10W30 + Filter", 820, "TVS Service", "")
+        );
+        String encoded = ServiceHistoryStore.serialize(entries);
+        List<ServiceHistoryEntry> decoded = ServiceHistoryStore.deserialize(encoded);
+        assertEquals(2, decoded.size());
+        assertEquals(2550, decoded.get(0).odoKm);
+        assertEquals("Oil top-up\nChain lube", decoded.get(0).workDone);
+        assertEquals(1470, ServiceHistoryStore.totalCost(decoded));
     }
 }

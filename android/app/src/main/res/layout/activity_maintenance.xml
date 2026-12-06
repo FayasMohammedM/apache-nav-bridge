@@ -55,7 +55,17 @@
                 android:layout_width="0dp"
                 android:layout_height="46dp"
                 android:layout_weight="1"
-                android:text="Service &amp; Specs"
+                android:text="Service"
+                android:textColor="@color/text_primary"
+                android:textAllCaps="false" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTabHistory"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_weight="1"
+                android:text="History"
                 android:textColor="@color/text_primary"
                 android:textAllCaps="false" />
 
@@ -65,7 +75,7 @@
                 android:layout_width="0dp"
                 android:layout_height="46dp"
                 android:layout_weight="1"
-                android:text="Manual Search"
+                android:text="Manual"
                 android:textColor="@color/text_primary"
                 android:textAllCaps="false" />
         </com.google.android.material.button.MaterialButtonToggleGroup>
@@ -248,7 +258,58 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- TAB 2: Offline Manual Search -->
+        <!-- TAB 2: Service History -->
+        <LinearLayout
+            android:id="@+id/panelHistory"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_card"
+                android:orientation="vertical"
+                android:padding="16dp"
+                android:layout_marginBottom="14dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Service History Log"
+                    android:textColor="@color/text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:paddingBottom="4dp" />
+
+                <TextView
+                    android:id="@+id/txtHistorySummary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 records · Total spent ₹0"
+                    android:textColor="@color/text_muted"
+                    android:textSize="13sp"
+                    android:paddingBottom="12dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddServiceRecord"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:backgroundTint="@color/accent_red"
+                    android:text="+ Add Service Record"
+                    android:textColor="#FFFFFF"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/historyListContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+
+        <!-- TAB 3: Offline Manual Search -->
         <LinearLayout
             android:id="@+id/panelManual"
             android:layout_width="match_parent"
