@@ -71,6 +71,9 @@ public class MainActivity extends AppCompatActivity {
     private View[] fuelSegments;
     private TextView txtTileBatt;
     private TextView txtTileTemp;
+    private TextView txtOdoReadout;
+    private TextView txtTripReadout;
+    private TextView txtServiceAlertBadge;
     private TextView txtLastHex;
     private TextView txtOpcodeValue;
     private TextView btnToggleDebug;
@@ -180,6 +183,9 @@ public class MainActivity extends AppCompatActivity {
                 int fuelBars = intent.getIntExtra(BleNavigationService.EXTRA_FUEL_BARS, 0);
                 double batt = intent.getDoubleExtra(BleNavigationService.EXTRA_BATT_V, 0.0);
                 int temp = intent.getIntExtra(BleNavigationService.EXTRA_TEMP_C, 0);
+                double odoKm = intent.getDoubleExtra(BleNavigationService.EXTRA_ODO_KM, 0.0);
+                double tripA = intent.getDoubleExtra(BleNavigationService.EXTRA_TRIP_A_KM, 0.0);
+                double tripB = intent.getDoubleExtra(BleNavigationService.EXTRA_TRIP_B_KM, 0.0);
 
                 speedGaugeView.setSpeed(speed);
                 shiftLightView.setRpm(rpm);
@@ -192,6 +198,11 @@ public class MainActivity extends AppCompatActivity {
                         (batt > 0 && batt < 12.4) ? R.color.accent_amber : R.color.text_primary
                 ));
                 txtTileTemp.setText(temp != 0 ? (temp + "°C") : "--");
+                if (odoKm > 0) {
+                    txtOdoReadout.setText(String.format(Locale.US, "ODO: %.1f km", odoKm));
+                }
+                txtTripReadout.setText(String.format(Locale.US, "Trip A: %.1f · Trip B: %.1f km", tripA, tripB));
+                updateServiceAlertBadge();
             } else {
                 speedGaugeView.setSpeed(0);
                 shiftLightView.setRpm(0);
@@ -201,6 +212,7 @@ public class MainActivity extends AppCompatActivity {
                 txtTileBatt.setText("--");
                 txtTileBatt.setTextColor(ContextCompat.getColor(MainActivity.this, R.color.text_primary));
                 txtTileTemp.setText("--");
+                txtTripReadout.setText("Trip A: -- · Trip B: --");
             }
 
             if (hex != null) {
@@ -244,6 +256,11 @@ public class MainActivity extends AppCompatActivity {
         };
         txtTileBatt = findViewById(R.id.txtTileBatt);
         txtTileTemp = findViewById(R.id.txtTileTemp);
+        txtOdoReadout = findViewById(R.id.txtOdoReadout);
+        txtTripReadout = findViewById(R.id.txtTripReadout);
+        txtServiceAlertBadge = findViewById(R.id.txtServiceAlertBadge);
+        findViewById(R.id.odoStripCard).setOnClickListener(v ->
+                startActivity(new Intent(this, MaintenanceActivity.class)));
         txtLastHex = findViewById(R.id.txtLastHex);
         txtOpcodeValue = findViewById(R.id.txtOpcodeValue);
         btnToggleDebug = findViewById(R.id.btnToggleDebug);
@@ -339,6 +356,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updateThemeToggleIcon();
+        updateServiceAlertBadge();
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
                 .contains(getPackageName());
         btnNotifSettings.setText(listenerEnabled ? "Maps: Enabled" : "Enable Maps");
@@ -370,6 +388,37 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateThemeToggleIcon() {
         btnThemeToggle.setImageResource(isNightModeActive() ? R.drawable.ic_sun : R.drawable.ic_moon);
+    }
+
+    private void updateServiceAlertBadge() {
+        android.content.SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences("apache_nav_prefs", Context.MODE_PRIVATE);
+        int odo = prefs.getInt("odo_km", 0);
+        if (odo > 0 && txtOdoReadout.getText().toString().contains("--")) {
+            txtOdoReadout.setText("ODO: " + odo + " km");
+        }
+        int lastOil = prefs.getInt("last_done_oil_replace", 0);
+        int lastChain = prefs.getInt("last_done_chain_lube", 0);
+        if (odo <= 0) {
+            txtServiceAlertBadge.setText("Set ODO");
+            txtServiceAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            return;
+        }
+        int oilLeft = (lastOil + 6000) - odo;
+        int chainLeft = (lastChain + 500) - odo;
+        if (oilLeft <= 0) {
+            txtServiceAlertBadge.setText("Service Due");
+            txtServiceAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_red));
+        } else if (chainLeft <= 0) {
+            txtServiceAlertBadge.setText("Chain Lube Due");
+            txtServiceAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_amber));
+        } else if (oilLeft <= 200 || chainLeft <= 50) {
+            txtServiceAlertBadge.setText("Service Soon");
+            txtServiceAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_amber));
+        } else {
+            txtServiceAlertBadge.setText("Service OK");
+            txtServiceAlertBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green));
+        }
     }
 
     @Override

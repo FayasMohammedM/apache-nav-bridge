@@ -111,6 +111,9 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_GEAR = "gear";
     public static final String EXTRA_BATT_V = "batt_v";
     public static final String EXTRA_TEMP_C = "temp_c";
+    public static final String EXTRA_ODO_KM = "odo_km";
+    public static final String EXTRA_TRIP_A_KM = "trip_a_km";
+    public static final String EXTRA_TRIP_B_KM = "trip_b_km";
     public static final String EXTRA_IS_CONNECTED = "is_connected";
     public static final String ACTION_RIDE_ARRIVED = "com.apache.navbridge.RIDE_ARRIVED";
     public static final String EXTRA_SUMMARY_DIST_M = "summary_dist_m";
@@ -150,6 +153,8 @@ public class BleNavigationService extends Service {
 
     private boolean routeActive = false;
     private long routeStartTimeMs = 0L;
+    private double routeStartOdoKm = 0.0;
+    private int lastSavedOdoKm = -1;
     private long speedSamplesSum = 0L;
     private int speedSamplesCount = 0;
     private int topSpeedKmh = 0;
@@ -340,6 +345,7 @@ public class BleNavigationService extends Service {
             arrivalShowing = false;
             routeActive = true;
             routeStartMeters = Math.max(totalMeters, distanceMeters);
+            routeStartOdoKm = telemetry.odoKm;
             routeStartTimeMs = System.currentTimeMillis();
             speedSamplesSum = 0L;
             speedSamplesCount = 0;
@@ -376,6 +382,9 @@ public class BleNavigationService extends Service {
     private void sendClearNavFrame() {
         boolean wasActive = routeActive;
         int summaryDist = Math.max(0, routeStartMeters);
+        if (wasActive && routeStartOdoKm > 0.0 && telemetry.odoKm > routeStartOdoKm) {
+            summaryDist = (int) Math.round((telemetry.odoKm - routeStartOdoKm) * 1000.0);
+        }
         long summaryTimeSec = wasActive ? Math.max(1L, (System.currentTimeMillis() - routeStartTimeMs) / 1000L) : 0L;
         int summaryAvg = (speedSamplesCount > 0) ? Math.round(speedSamplesSum / (float) speedSamplesCount) : 0;
         int summaryTop = topSpeedKmh;
@@ -598,6 +607,17 @@ public class BleNavigationService extends Service {
 
     private void handleTelemetryFrame(byte[] raw) {
         if (TvsTelemetryDecoder.decodeInto(raw, telemetry)) {
+            if (telemetry.odoKm > 0.0) {
+                int roundedOdo = (int) Math.round(telemetry.odoKm);
+                if (roundedOdo != lastSavedOdoKm) {
+                    lastSavedOdoKm = roundedOdo;
+                    getApplicationContext()
+                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putInt("odo_km", roundedOdo)
+                            .apply();
+                }
+            }
             long now = System.currentTimeMillis();
             if ((now - lastTelemetryBroadcastMs) >= TELEMETRY_BROADCAST_MIN_MS) {
                 lastTelemetryBroadcastMs = now;
@@ -690,6 +710,9 @@ public class BleNavigationService extends Service {
         bc.putExtra(EXTRA_GEAR, telemetry.gear);
         bc.putExtra(EXTRA_BATT_V, telemetry.batteryVolts);
         bc.putExtra(EXTRA_TEMP_C, telemetry.engineTempC);
+        bc.putExtra(EXTRA_ODO_KM, telemetry.odoKm);
+        bc.putExtra(EXTRA_TRIP_A_KM, telemetry.tripAKm);
+        bc.putExtra(EXTRA_TRIP_B_KM, telemetry.tripBKm);
         sendBroadcast(bc);
     }
 

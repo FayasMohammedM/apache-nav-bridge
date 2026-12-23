@@ -183,4 +183,23 @@ public class TvsPacketEncoderTest {
         assertEquals("Oil top-up\nChain lube", decoded.get(0).workDone);
         assertEquals(1470, ServiceHistoryStore.totalCost(decoded));
     }
+
+    @Test
+    public void testOdometerDecodedFromCaptured0x10Frame() {
+        // Decoded 0x10 frame from bt_hci_20261129_230837_d.cfa:
+        // 5a 10 00 02 f9 d5 04 00 00 74 00 00 63 00 01 11 00 00 d8 ff
+        byte[] decoded = new byte[] {
+                0x5A, 0x10, 0x00, 0x02, (byte) 0xF9, (byte) 0xD5, 0x04, 0x00,
+                0x00, 0x74, 0x00, 0x00, 0x63, 0x00, 0x01, 0x11,
+                0x00, 0x00, (byte) 0xD8, (byte) 0xFF
+        };
+        byte[] wire = decoded.clone();
+        for (int i = 2; i <= 18; i++) {
+            wire[i] = (byte) (wire[i] ^ TvsPacketEncoder.XOR_KEY);
+        }
+        TvsTelemetryDecoder.TelemetrySnapshot snap = new TvsTelemetryDecoder.TelemetrySnapshot();
+        org.junit.Assert.assertTrue(TvsTelemetryDecoder.decodeInto(wire, snap));
+        assertEquals(19502.9, snap.odoKm, 0.05);
+        assertEquals(4, snap.fuelBars);
+    }
 }
