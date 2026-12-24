@@ -18,6 +18,9 @@ import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
@@ -333,6 +336,9 @@ public class BleNavigationService extends Service {
 
     @SuppressLint("MissingPermission")
     private void disconnectFromBike() {
+        if (isConnected) {
+            saveParkedSpot();
+        }
         handler.removeCallbacks(heartbeatRunnable);
         handler.removeCallbacks(secondarySyncRunnable);
         handler.removeCallbacks(navRefreshRunnable);
@@ -521,6 +527,9 @@ public class BleNavigationService extends Service {
                     if (gatt != bluetoothGatt) {
                         return;
                     }
+                    if (isConnected) {
+                        saveParkedSpot();
+                    }
                     handler.removeCallbacks(heartbeatRunnable);
                     handler.removeCallbacks(secondarySyncRunnable);
                     handler.removeCallbacks(navRefreshRunnable);
@@ -648,6 +657,50 @@ public class BleNavigationService extends Service {
                 }
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private void saveParkedSpot() {
+        if (prefs == null) {
+            return;
+        }
+        SharedPreferences.Editor editor = prefs.edit();
+        editor.putLong("parked_time_ms", System.currentTimeMillis());
+        double odo = telemetry.odoKm > 0.0 ? telemetry.odoKm : prefs.getInt("odo_km", 0);
+        editor.putFloat("parked_odo_km", (float) odo);
+        editor.putInt("parked_fuel_bars", telemetry.fuelBars);
+
+        boolean hasFine = checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (hasFine || hasCoarse) {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            Location best = null;
+            if (lm != null) {
+                for (String provider : new String[]{
+                        LocationManager.GPS_PROVIDER,
+                        LocationManager.NETWORK_PROVIDER,
+                        LocationManager.PASSIVE_PROVIDER
+                }) {
+                    try {
+                        Location loc = lm.getLastKnownLocation(provider);
+                        if (loc != null && (best == null || loc.getTime() > best.getTime())) {
+                            best = loc;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            if (best != null) {
+                editor.putString("parked_lat", String.format(java.util.Locale.US, "%.6f", best.getLatitude()));
+                editor.putString("parked_lng", String.format(java.util.Locale.US, "%.6f", best.getLongitude()));
+            } else {
+                editor.remove("parked_lat");
+                editor.remove("parked_lng");
+            }
+        }
+        editor.apply();
     }
 
     private void scheduleReconnect() {

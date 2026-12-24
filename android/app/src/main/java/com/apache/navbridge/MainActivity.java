@@ -5,8 +5,12 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.location.Location;
+import android.location.LocationManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -35,7 +39,9 @@ import com.apache.navbridge.ui.ShiftLightView;
 import com.apache.navbridge.ui.SpeedGaugeView;
 import com.apache.navbridge.ui.ThemeManager;
 
+import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -74,6 +80,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView txtOdoReadout;
     private TextView txtTripReadout;
     private TextView txtServiceAlertBadge;
+    private TextView txtParkedTitle;
+    private TextView txtParkedDetails;
+    private TextView btnFindBike;
     private TextView txtLastHex;
     private TextView txtOpcodeValue;
     private TextView btnToggleDebug;
@@ -102,6 +111,15 @@ public class MainActivity extends AppCompatActivity {
                     startBleConnect();
                 } else {
                     Toast.makeText(this, "BLE permissions are required to connect to the bike", Toast.LENGTH_LONG).show();
+                }
+            });
+
+    private final ActivityResultLauncher<String> locationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (Boolean.TRUE.equals(granted)) {
+                    pinCurrentSpotNow();
+                } else {
+                    Toast.makeText(this, "Location permission needed to pin bike GPS", Toast.LENGTH_SHORT).show();
                 }
             });
 
@@ -136,6 +154,9 @@ public class MainActivity extends AppCompatActivity {
                     MainActivity.this,
                     isConnected ? R.color.pill_bg : R.color.accent_red
             ));
+            if (!isConnected) {
+                updateParkedCard();
+            }
 
             // Hero nav card & route progress
             String navInstr = intent.getStringExtra(BleNavigationService.EXTRA_NAV_INSTRUCTION);
@@ -261,6 +282,10 @@ public class MainActivity extends AppCompatActivity {
         txtServiceAlertBadge = findViewById(R.id.txtServiceAlertBadge);
         findViewById(R.id.odoStripCard).setOnClickListener(v ->
                 startActivity(new Intent(this, MaintenanceActivity.class)));
+        txtParkedTitle = findViewById(R.id.txtParkedTitle);
+        txtParkedDetails = findViewById(R.id.txtParkedDetails);
+        btnFindBike = findViewById(R.id.btnFindBike);
+        btnFindBike.setOnClickListener(v -> handleFindBikeTap());
         txtLastHex = findViewById(R.id.txtLastHex);
         txtOpcodeValue = findViewById(R.id.txtOpcodeValue);
         btnToggleDebug = findViewById(R.id.btnToggleDebug);
@@ -358,6 +383,7 @@ public class MainActivity extends AppCompatActivity {
         BleNavigationService.setUiActive(true);
         updateThemeToggleIcon();
         updateServiceAlertBadge();
+        updateParkedCard();
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
                 .contains(getPackageName());
         btnNotifSettings.setText(listenerEnabled ? "Maps: Enabled" : "Enable Maps");
@@ -550,5 +576,110 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(this, BleNavigationService.class);
         intent.setAction(BleNavigationService.ACTION_CONNECT);
         startForegroundService(intent);
+    }
+
+    private void updateParkedCard() {
+        SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences("apache_nav_prefs", Context.MODE_PRIVATE);
+        long timeMs = prefs.getLong("parked_time_ms", 0L);
+        String lat = prefs.getString("parked_lat", null);
+        String lng = prefs.getString("parked_lng", null);
+
+        if (timeMs <= 0L && lat == null) {
+            txtParkedTitle.setText("Last Parked");
+            txtParkedDetails.setText("Auto-saves when bike disconnects");
+            btnFindBike.setText("Pin Spot");
+            return;
+        }
+
+        if (timeMs > 0L) {
+            String when = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
+                    .format(new Date(timeMs));
+            txtParkedTitle.setText("Parked · " + when);
+        } else {
+            txtParkedTitle.setText("Parked Spot Saved");
+        }
+
+        float odo = prefs.getFloat("parked_odo_km", 0f);
+        int fuel = prefs.getInt("parked_fuel_bars", 0);
+        StringBuilder details = new StringBuilder();
+        if (odo > 0f) {
+            details.append(String.format(Locale.US, "ODO %.1f km", odo));
+        }
+        if (fuel > 0) {
+            if (details.length() > 0) details.append(" · ");
+            details.append("Fuel ").append(fuel).append("/4");
+        }
+        if (lat != null && lng != null) {
+            if (details.length() > 0) details.append(" · ");
+            details.append("GPS pinned");
+            btnFindBike.setText("Find Bike");
+        } else {
+            if (details.length() > 0) details.append(" · ");
+            details.append("No GPS pin");
+            btnFindBike.setText("Pin Spot");
+        }
+        txtParkedDetails.setText(details.toString());
+    }
+
+    private void handleFindBikeTap() {
+        SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences("apache_nav_prefs", Context.MODE_PRIVATE);
+        String lat = prefs.getString("parked_lat", null);
+        String lng = prefs.getString("parked_lng", null);
+        if (lat != null && lng != null) {
+            Uri uri = Uri.parse("geo:" + lat + "," + lng + "?q=" + lat + "," + lng + "(Apache+RTR+160)");
+            Intent mapIntent = new Intent(Intent.ACTION_VIEW, uri);
+            if (mapIntent.resolveActivity(getPackageManager()) != null) {
+                startActivity(mapIntent);
+            } else {
+                Toast.makeText(this, "Parked at " + lat + ", " + lng, Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        boolean hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (!hasFine && !hasCoarse) {
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION);
+        } else {
+            pinCurrentSpotNow();
+        }
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void pinCurrentSpotNow() {
+        LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+        Location best = null;
+        if (lm != null) {
+            for (String provider : new String[]{
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+            }) {
+                try {
+                    Location loc = lm.getLastKnownLocation(provider);
+                    if (loc != null && (best == null || loc.getTime() > best.getTime())) {
+                        best = loc;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (best == null) {
+            Toast.makeText(this, "No recent GPS fix available yet", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences("apache_nav_prefs", Context.MODE_PRIVATE);
+        prefs.edit()
+                .putLong("parked_time_ms", System.currentTimeMillis())
+                .putString("parked_lat", String.format(Locale.US, "%.6f", best.getLatitude()))
+                .putString("parked_lng", String.format(Locale.US, "%.6f", best.getLongitude()))
+                .apply();
+        updateParkedCard();
+        Toast.makeText(this, "Bike parking spot pinned", Toast.LENGTH_SHORT).show();
+    }
     }
 }
