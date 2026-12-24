@@ -35,9 +35,20 @@ public class SpeedGaugeView extends View {
     private float strokePx;
     private float tickLenPx;
     private float tickInsetPx;
+    private float padPx;
+    private float bottomInsetPx;
+    private float speedOffsetPx;
+    private float unitOffsetPx;
+
+    private final float[] tickLines = new float[TICK_COUNT * 4];
+    private float centerX;
+    private float speedY;
+    private float unitY;
 
     private int targetSpeed = 0;
     private float animatedSpeed = 0f;
+    private int cachedRoundedSpeed = 0;
+    private String cachedSpeedStr = "0";
     private ValueAnimator animator;
 
     public SpeedGaugeView(Context context) {
@@ -59,6 +70,10 @@ public class SpeedGaugeView extends View {
         strokePx = dp(ctx, 10f);
         tickLenPx = dp(ctx, 6f);
         tickInsetPx = dp(ctx, 10f);
+        padPx = strokePx / 2f + dp(ctx, 6f);
+        bottomInsetPx = dp(ctx, 12f);
+        speedOffsetPx = dp(ctx, 22f);
+        unitOffsetPx = dp(ctx, 16f);
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeWidth(strokePx);
@@ -111,42 +126,50 @@ public class SpeedGaugeView extends View {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        float diameter = Math.min(w - padPx * 2f, (h - padPx) * 2f);
+        float radius = diameter / 2f;
+        centerX = w / 2f;
+        float cy = h - bottomInsetPx;
+
+        arcBounds.set(centerX - radius, cy - radius, centerX + radius, cy + radius);
+
+        float outerR = radius - strokePx / 2f - tickInsetPx;
+        float innerR = outerR - tickLenPx;
+        for (int i = 0; i < TICK_COUNT; i++) {
+            double angleRad = Math.toRadians(180.0 + (i * 180.0 / (TICK_COUNT - 1)));
+            float cos = (float) Math.cos(angleRad);
+            float sin = (float) Math.sin(angleRad);
+            int base = i * 4;
+            tickLines[base] = centerX + outerR * cos;
+            tickLines[base + 1] = cy + outerR * sin;
+            tickLines[base + 2] = centerX + innerR * cos;
+            tickLines[base + 3] = cy + innerR * sin;
+        }
+
+        speedY = cy - speedOffsetPx;
+        unitY = speedY + unitOffsetPx;
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth();
-        float h = getHeight();
-        float pad = strokePx / 2f + dp(getContext(), 6f);
-        float diameter = Math.min(w - pad * 2f, (h - pad) * 2f);
-        float radius = diameter / 2f;
-        float cx = w / 2f;
-        float cy = h - dp(getContext(), 12f);
-
-        arcBounds.set(cx - radius, cy - radius, cx + radius, cy + radius);
-
-        // Track & animated progress
         canvas.drawArc(arcBounds, 180f, 180f, false, trackPaint);
         float sweep = (animatedSpeed / MAX_SPEED_KMH) * 180f;
         if (sweep > 0.5f) {
             canvas.drawArc(arcBounds, 180f, sweep, false, progressPaint);
         }
 
-        // 13 tick marks inside the arc
-        float outerR = radius - strokePx / 2f - tickInsetPx;
-        float innerR = outerR - tickLenPx;
-        for (int i = 0; i < TICK_COUNT; i++) {
-            double angleRad = Math.toRadians(180.0 + (i * 180.0 / (TICK_COUNT - 1)));
-            float x1 = (float) (cx + outerR * Math.cos(angleRad));
-            float y1 = (float) (cy + outerR * Math.sin(angleRad));
-            float x2 = (float) (cx + innerR * Math.cos(angleRad));
-            float y2 = (float) (cy + innerR * Math.sin(angleRad));
-            canvas.drawLine(x1, y1, x2, y2, tickPaint);
-        }
+        canvas.drawLines(tickLines, tickPaint);
 
-        // Centered speed number and unit
-        String speedStr = String.valueOf(Math.round(animatedSpeed));
-        float speedY = cy - dp(getContext(), 22f);
-        canvas.drawText(speedStr, cx, speedY, speedTextPaint);
-        canvas.drawText("km/h", cx, speedY + dp(getContext(), 16f), unitTextPaint);
+        int rounded = Math.round(animatedSpeed);
+        if (rounded != cachedRoundedSpeed) {
+            cachedRoundedSpeed = rounded;
+            cachedSpeedStr = String.valueOf(rounded);
+        }
+        canvas.drawText(cachedSpeedStr, centerX, speedY, speedTextPaint);
+        canvas.drawText("km/h", centerX, unitY, unitTextPaint);
     }
 
     @Override

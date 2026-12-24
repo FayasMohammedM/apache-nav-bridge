@@ -355,6 +355,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        BleNavigationService.setUiActive(true);
         updateThemeToggleIcon();
         updateServiceAlertBadge();
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
@@ -423,6 +424,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        BleNavigationService.setUiActive(false);
         unregisterReceiver(statusReceiver);
         super.onPause();
     }

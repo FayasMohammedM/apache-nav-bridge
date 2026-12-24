@@ -17,6 +17,7 @@ import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
@@ -81,9 +82,14 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_ALERT_TEXT = "alert_text";
 
     private static volatile boolean serviceRunning = false;
+    private static volatile boolean uiActive = false;
 
     public static boolean isRunning() {
         return serviceRunning;
+    }
+
+    public static void setUiActive(boolean active) {
+        uiActive = active;
     }
 
     public static final String EXTRA_INSTRUCTION = "instruction";
@@ -138,7 +144,11 @@ public class BleNavigationService extends Service {
     private BluetoothGatt bluetoothGatt;
     private BluetoothGattCharacteristic writeChar;
     private BluetoothGattCharacteristic notifyChar;
+    private PowerManager powerManager;
     private PowerManager.WakeLock wakeLock;
+    private BatteryManager batteryManager;
+    private NotificationManager notificationManager;
+    private SharedPreferences prefs;
     private boolean isConnected = false;
     private String lastStateText = "Disconnected";
     private String lastHex = "-";
@@ -207,17 +217,23 @@ public class BleNavigationService extends Service {
         }
     };
 
+    private final Runnable secondarySyncRunnable = () -> {
+        if (isConnected && writeChar != null) {
+            enqueueWrite(TvsPacketEncoder.encodeSecondarySync());
+        }
+    };
+
+    private final Runnable telemetryBroadcastRunnable = () ->
+            updateStatus(isConnected, lastStateText, lastHex);
+
     private final Runnable heartbeatRunnable = new Runnable() {
         @Override
         public void run() {
             if (isConnected && writeChar != null) {
                 acquireWakeLock();
                 enqueueWrite(TvsPacketEncoder.encodeCurrentClockHeartbeat(4, getPhoneBatteryBars()));
-                handler.postDelayed(() -> {
-                    if (isConnected && writeChar != null) {
-                        enqueueWrite(TvsPacketEncoder.encodeSecondarySync());
-                    }
-                }, SECONDARY_SYNC_DELAY_MS);
+                handler.removeCallbacks(secondarySyncRunnable);
+                handler.postDelayed(secondarySyncRunnable, SECONDARY_SYNC_DELAY_MS);
                 handler.postDelayed(this, HEARTBEAT_INTERVAL_MS);
             }
         }
@@ -227,6 +243,10 @@ public class BleNavigationService extends Service {
     public void onCreate() {
         super.onCreate();
         serviceRunning = true;
+        powerManager = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        batteryManager = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+        notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        prefs = getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         createNotificationChannel();
     }
 
@@ -314,9 +334,11 @@ public class BleNavigationService extends Service {
     @SuppressLint("MissingPermission")
     private void disconnectFromBike() {
         handler.removeCallbacks(heartbeatRunnable);
+        handler.removeCallbacks(secondarySyncRunnable);
         handler.removeCallbacks(navRefreshRunnable);
         handler.removeCallbacks(speedSamplerRunnable);
         handler.removeCallbacks(writeTimeoutRunnable);
+        handler.removeCallbacks(telemetryBroadcastRunnable);
         releaseWakeLock();
         writeQueue.clear();
         gattBusy = false;
@@ -500,8 +522,10 @@ public class BleNavigationService extends Service {
                         return;
                     }
                     handler.removeCallbacks(heartbeatRunnable);
+                    handler.removeCallbacks(secondarySyncRunnable);
                     handler.removeCallbacks(navRefreshRunnable);
                     handler.removeCallbacks(writeTimeoutRunnable);
+                    handler.removeCallbacks(telemetryBroadcastRunnable);
                     releaseWakeLock();
                     writeQueue.clear();
                     gattBusy = false;
@@ -611,17 +635,17 @@ public class BleNavigationService extends Service {
                 int roundedOdo = (int) Math.round(telemetry.odoKm);
                 if (roundedOdo != lastSavedOdoKm) {
                     lastSavedOdoKm = roundedOdo;
-                    getApplicationContext()
-                            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                            .edit()
-                            .putInt("odo_km", roundedOdo)
-                            .apply();
+                    if (prefs != null) {
+                        prefs.edit().putInt("odo_km", roundedOdo).apply();
+                    }
                 }
             }
-            long now = System.currentTimeMillis();
-            if ((now - lastTelemetryBroadcastMs) >= TELEMETRY_BROADCAST_MIN_MS) {
-                lastTelemetryBroadcastMs = now;
-                handler.post(() -> updateStatus(isConnected, lastStateText, lastHex));
+            if (uiActive) {
+                long now = System.currentTimeMillis();
+                if ((now - lastTelemetryBroadcastMs) >= TELEMETRY_BROADCAST_MIN_MS) {
+                    lastTelemetryBroadcastMs = now;
+                    handler.post(telemetryBroadcastRunnable);
+                }
             }
         }
     }
@@ -648,11 +672,10 @@ public class BleNavigationService extends Service {
     }
 
     private int getPhoneBatteryBars() {
-        BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
-        if (bm == null) {
+        if (batteryManager == null) {
             return 4;
         }
-        int pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        int pct = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         if (pct <= 0) {
             return 0;
         }
@@ -661,12 +684,9 @@ public class BleNavigationService extends Service {
 
     @SuppressLint("WakelockTimeout")
     private void acquireWakeLock() {
-        if (wakeLock == null) {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ApacheNavBridge:BleRide");
-                wakeLock.setReferenceCounted(false);
-            }
+        if (wakeLock == null && powerManager != null) {
+            wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ApacheNavBridge:BleRide");
+            wakeLock.setReferenceCounted(false);
         }
         if (wakeLock != null && !wakeLock.isHeld()) {
             wakeLock.acquire(30 * 60 * 1000L);
@@ -686,10 +706,13 @@ public class BleNavigationService extends Service {
 
         if (!stateText.equals(lastNotifiedStateText)) {
             lastNotifiedStateText = stateText;
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.notify(NOTIFICATION_ID, buildForegroundNotification(stateText));
+            if (notificationManager != null) {
+                notificationManager.notify(NOTIFICATION_ID, buildForegroundNotification(stateText));
             }
+        }
+
+        if (!uiActive) {
+            return;
         }
 
         Intent bc = new Intent(ACTION_STATUS_UPDATE);

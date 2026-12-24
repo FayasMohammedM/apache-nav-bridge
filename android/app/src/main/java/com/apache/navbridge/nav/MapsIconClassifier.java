@@ -61,26 +61,33 @@ public final class MapsIconClassifier {
     public static ManeuverType classifyBitmap(Bitmap b) {
         int w = b.getWidth();
         int h = b.getHeight();
-        int bg = b.getPixel(0, 0);
-        boolean transparentBg = Color.alpha(bg) < 40;
+        int[] pixels = new int[w * h];
+        b.getPixels(pixels, 0, w, 0, 0, w, h);
 
-        boolean[][] fg = new boolean[h][w];
+        int bg = pixels[0];
+        boolean transparentBg = Color.alpha(bg) < 40;
+        int bgR = Color.red(bg);
+        int bgG = Color.green(bg);
+        int bgB = Color.blue(bg);
+
+        boolean[] fg = new boolean[w * h];
         int x0 = w, x1 = -1, y0 = h, y1 = -1, count = 0;
 
         for (int y = 0; y < h; y++) {
+            int rowOffset = y * w;
             for (int x = 0; x < w; x++) {
-                int p = b.getPixel(x, y);
+                int p = pixels[rowOffset + x];
                 int a = Color.alpha(p);
                 boolean isFg;
                 if (transparentBg) {
                     isFg = a > 140;
                 } else {
-                    int diff = Math.abs(Color.red(p) - Color.red(bg))
-                            + Math.abs(Color.green(p) - Color.green(bg))
-                            + Math.abs(Color.blue(p) - Color.blue(bg));
+                    int diff = Math.abs(Color.red(p) - bgR)
+                            + Math.abs(Color.green(p) - bgG)
+                            + Math.abs(Color.blue(p) - bgB);
                     isFg = a > 140 && diff > 120;
                 }
-                fg[y][x] = isFg;
+                fg[rowOffset + x] = isFg;
                 if (isFg) {
                     count++;
                     if (x < x0) x0 = x;
@@ -98,9 +105,9 @@ public final class MapsIconClassifier {
         float bw = (x1 - x0 + 1);
         int third = Math.max(1, (y1 - y0) / 3);
 
-        Float stem = centroidX(fg, x0, x1, y1 - third / 2, y1);
-        Float top = centroidX(fg, x0, x1, y0, y0 + third);
-        Float mid = centroidX(fg, x0, x1, y0 + third, y1 - third);
+        Float stem = centroidX(fg, w, x0, x1, y1 - third / 2, y1);
+        Float top = centroidX(fg, w, x0, x1, y0, y0 + third);
+        Float mid = centroidX(fg, w, x0, x1, y0 + third, y1 - third);
         if (stem == null || top == null) {
             return null;
         }
@@ -129,12 +136,13 @@ public final class MapsIconClassifier {
         return ManeuverType.STRAIGHT;
     }
 
-    private static Float centroidX(boolean[][] fg, int x0, int x1, int ya, int yb) {
+    private static Float centroidX(boolean[] fg, int w, int x0, int x1, int ya, int yb) {
         float sx = 0f;
         int n = 0;
         for (int y = ya; y <= yb; y++) {
+            int rowOffset = y * w;
             for (int x = x0; x <= x1; x++) {
-                if (fg[y][x]) {
+                if (fg[rowOffset + x]) {
                     sx += x;
                     n++;
                 }

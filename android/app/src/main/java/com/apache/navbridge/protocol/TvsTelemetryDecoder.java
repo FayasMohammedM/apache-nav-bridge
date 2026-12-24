@@ -39,56 +39,54 @@ public final class TvsTelemetryDecoder {
         if (raw == null || raw.length != TvsPacketEncoder.FRAME_LENGTH) {
             return false;
         }
-        if ((raw[0] & 0xFF) != 0x5A || (raw[19] & 0xFF) != 0xFF) {
+        int b0 = raw[0] & 0xFF;
+        int b1 = raw[1] & 0xFF;
+        if (b0 != 0x5A || (raw[19] & 0xFF) != 0xFF) {
             return false;
         }
 
-        int[] u = new int[20];
-        u[0] = raw[0] & 0xFF;
-        u[1] = raw[1] & 0xFF;
-        for (int i = 2; i <= 18; i++) {
-            u[i] = (raw[i] ^ TvsPacketEncoder.XOR_KEY) & 0xFF;
+        int sum = b0 + b1;
+        for (int i = 2; i < 18; i++) {
+            sum += (raw[i] ^ TvsPacketEncoder.XOR_KEY) & 0xFF;
         }
-        u[19] = raw[19] & 0xFF;
-
-        int sum = 0;
-        for (int i = 0; i < 18; i++) {
-            sum += u[i];
-        }
-        if (((~sum) & 0xFF) != u[18]) {
+        if (((~sum) & 0xFF) != dec(raw, 18)) {
             return false;
         }
 
-        snapshot.lastFrameType = u[1];
-        switch (u[1]) {
+        snapshot.lastFrameType = b1;
+        switch (b1) {
             case 0x10:
-                snapshot.speedKmh = u[2];
-                snapshot.odoKm = ((u[3] << 16) | (u[4] << 8) | u[5]) / 10.0;
-                snapshot.fuelBars = u[6];
-                snapshot.rpm = (u[16] << 8) | u[17];
+                snapshot.speedKmh = dec(raw, 2);
+                snapshot.odoKm = ((dec(raw, 3) << 16) | (dec(raw, 4) << 8) | dec(raw, 5)) / 10.0;
+                snapshot.fuelBars = dec(raw, 6);
+                snapshot.rpm = (dec(raw, 16) << 8) | dec(raw, 17);
                 break;
             case 0x11:
-                snapshot.gear = u[5] & 0x0F;
+                snapshot.gear = dec(raw, 5) & 0x0F;
                 break;
             case 0x12:
                 if (snapshot.tripAKm == 0.0) {
-                    double t = s16(u[8], u[9]) / 10.0;
+                    double t = s16(dec(raw, 8), dec(raw, 9)) / 10.0;
                     if (t > 0) snapshot.tripAKm = t;
                 }
                 break;
             case 0x18:
-                snapshot.engineTempC = u[8] - 40;
-                snapshot.batteryVolts = u[11] / 10.0;
+                snapshot.engineTempC = dec(raw, 8) - 40;
+                snapshot.batteryVolts = dec(raw, 11) / 10.0;
                 break;
             case 0x19:
-                snapshot.tripAKm = Math.max(0.0, s16(u[5], u[6]) / 10.0);
-                snapshot.tripBKm = Math.max(0.0, s16(u[8], u[9]) / 10.0);
-                snapshot.dteKm = s16(u[11], u[12]);
+                snapshot.tripAKm = Math.max(0.0, s16(dec(raw, 5), dec(raw, 6)) / 10.0);
+                snapshot.tripBKm = Math.max(0.0, s16(dec(raw, 8), dec(raw, 9)) / 10.0);
+                snapshot.dteKm = s16(dec(raw, 11), dec(raw, 12));
                 break;
             default:
                 break;
         }
         return true;
+    }
+
+    private static int dec(byte[] raw, int index) {
+        return (raw[index] ^ TvsPacketEncoder.XOR_KEY) & 0xFF;
     }
 
     private static int s16(int hi, int lo) {

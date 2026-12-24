@@ -16,6 +16,9 @@ public final class TvsPacketEncoder {
     public static final byte XOR_KEY = (byte) 0xEB;
     public static final byte FOOTER = (byte) 0xFF;
     private static final Pattern COMBINING_MARKS = Pattern.compile("\\p{Mn}+");
+    private static final char[] HEX_DIGITS = "0123456789ABCDEF".toCharArray();
+    private static final byte[] CLEAR_NAV_FRAME = buildClearNavFrame();
+    private static final byte[] SECONDARY_SYNC_FRAME = buildSecondarySyncFrame();
 
     private TvsPacketEncoder() {}
 
@@ -79,6 +82,10 @@ public final class TvsPacketEncoder {
      * Encodes the 5A 4E idle / clear-navigation frame.
      */
     public static byte[] encodeClearNav() {
+        return CLEAR_NAV_FRAME.clone();
+    }
+
+    private static byte[] buildClearNavFrame() {
         byte[] frame = new byte[FRAME_LENGTH];
         frame[0] = (byte) 0x5A;
         frame[1] = (byte) 0x4E;
@@ -244,6 +251,10 @@ public final class TvsPacketEncoder {
      * Encodes the constant 5A F1 secondary sync frame sent ~150 ms after 5B 4A.
      */
     public static byte[] encodeSecondarySync() {
+        return SECONDARY_SYNC_FRAME.clone();
+    }
+
+    private static byte[] buildSecondarySyncFrame() {
         byte[] frame = new byte[FRAME_LENGTH];
         frame[0] = (byte) 0x5A;
         frame[1] = (byte) 0xF1;
@@ -281,10 +292,12 @@ public final class TvsPacketEncoder {
     }
 
     public static String bytesToHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) {
-            sb.append(String.format("%02X", b & 0xFF));
+        char[] out = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            out[i * 2] = HEX_DIGITS[v >>> 4];
+            out[i * 2 + 1] = HEX_DIGITS[v & 0x0F];
         }
-        return sb.toString();
+        return new String(out);
     }
 }
