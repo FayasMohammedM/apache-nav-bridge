@@ -681,5 +681,4 @@ public class MainActivity extends AppCompatActivity {
         updateParkedCard();
         Toast.makeText(this, "Bike parking spot pinned", Toast.LENGTH_SHORT).show();
     }
-    }
 }
