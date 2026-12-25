@@ -25,6 +25,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.apache.navbridge.manual.FuelLogEntry;
+import com.apache.navbridge.manual.FuelLogStore;
 import com.apache.navbridge.manual.ManualChunk;
 import com.apache.navbridge.manual.ManualSearchEngine;
 import com.apache.navbridge.manual.ServiceHistoryEntry;
@@ -57,6 +59,7 @@ public class MaintenanceActivity extends AppCompatActivity {
     private static final String PREFS_NAME = "apache_nav_prefs";
     private static final String KEY_ODO_KM = "odo_km";
     private static final String KEY_SERVICE_HISTORY = "service_history_v1";
+    private static final String KEY_FUEL_LOG = "fuel_log_v1";
 
     private static final String[] SERVICE_TYPES = new String[]{
             "1st Free Service (500-750 km)",
@@ -142,9 +145,12 @@ public class MaintenanceActivity extends AppCompatActivity {
 
     private View panelService;
     private View panelHistory;
+    private View panelFuel;
     private View panelManual;
     private TextView txtHistorySummary;
     private LinearLayout historyListContainer;
+    private TextView txtFuelSummary;
+    private LinearLayout fuelListContainer;
     private EditText edtManualQuery;
     private TextView txtManualStatus;
     private LinearLayout manualResultsContainer;
@@ -168,9 +174,12 @@ public class MaintenanceActivity extends AppCompatActivity {
 
         panelService = findViewById(R.id.panelService);
         panelHistory = findViewById(R.id.panelHistory);
+        panelFuel = findViewById(R.id.panelFuel);
         panelManual = findViewById(R.id.panelManual);
         txtHistorySummary = findViewById(R.id.txtHistorySummary);
         historyListContainer = findViewById(R.id.historyListContainer);
+        txtFuelSummary = findViewById(R.id.txtFuelSummary);
+        fuelListContainer = findViewById(R.id.fuelListContainer);
         edtOdoKm = findViewById(R.id.edtOdoKm);
         serviceListContainer = findViewById(R.id.serviceListContainer);
         txtStageHeader = findViewById(R.id.txtStageHeader);
@@ -208,11 +217,15 @@ public class MaintenanceActivity extends AppCompatActivity {
             if (!isChecked) return;
             panelService.setVisibility(checkedId == R.id.btnTabService ? View.VISIBLE : View.GONE);
             panelHistory.setVisibility(checkedId == R.id.btnTabHistory ? View.VISIBLE : View.GONE);
+            panelFuel.setVisibility(checkedId == R.id.btnTabFuel ? View.VISIBLE : View.GONE);
             panelManual.setVisibility(checkedId == R.id.btnTabManual ? View.VISIBLE : View.GONE);
         });
 
         findViewById(R.id.btnAddServiceRecord).setOnClickListener(v -> showAddServiceDialog());
         renderServiceHistory();
+
+        findViewById(R.id.btnAddFuelLog).setOnClickListener(v -> showAddFuelDialog());
+        renderFuelLogs();
 
         setupQuickChips();
         findViewById(R.id.btnManualSearch).setOnClickListener(v -> runSearch(edtManualQuery.getText().toString()));
@@ -614,6 +627,149 @@ public class MaintenanceActivity extends AppCompatActivity {
 
     private void saveHistory(List<ServiceHistoryEntry> entries) {
         prefs.edit().putString(KEY_SERVICE_HISTORY, ServiceHistoryStore.serialize(entries)).apply();
+    }
+
+    private List<FuelLogEntry> loadFuelLogs() {
+        return FuelLogStore.deserialize(prefs.getString(KEY_FUEL_LOG, ""));
+    }
+
+    private void saveFuelLogs(List<FuelLogEntry> entries) {
+        FuelLogStore.recalculateMileages(entries);
+        prefs.edit().putString(KEY_FUEL_LOG, FuelLogStore.serialize(entries)).apply();
+    }
+
+    private void renderFuelLogs() {
+        fuelListContainer.removeAllViews();
+        List<FuelLogEntry> entries = loadFuelLogs();
+        double avgKmpl = FuelLogStore.averageMileageKmpl(entries);
+        double lastKmpl = FuelLogStore.lastMileageKmpl(entries);
+        double costPerKm = FuelLogStore.averageCostPerKm(entries);
+
+        if (entries.isEmpty()) {
+            txtFuelSummary.setText("No fuel-ups yet · Live ODO auto-fills when you log");
+        } else if (avgKmpl <= 0.0) {
+            txtFuelSummary.setText(entries.size() + " fill-up logged · Log 1 more to calculate km/L");
+        } else {
+            StringBuilder sb = new StringBuilder();
+            sb.append(String.format(Locale.US, "Avg: %.1f km/L · Last: %.1f km/L", avgKmpl, lastKmpl));
+            if (costPerKm > 0.0) {
+                sb.append(String.format(Locale.US, " · ₹%.2f/km", costPerKm));
+            }
+            txtFuelSummary.setText(sb.toString());
+        }
+
+        int pad = dp(12);
+        for (FuelLogEntry e : entries) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_card);
+            card.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = dp(10);
+            card.setLayoutParams(lp);
+
+            TextView title = new TextView(this);
+            String kmplTag = e.mileageKmpl > 0.0
+                    ? String.format(Locale.US, " · %.1f km/L", e.mileageKmpl)
+                    : " · Baseline";
+            title.setText(String.format(Locale.US, "%s · %.1f km%s", e.date, e.odoKm, kmplTag));
+            title.setTextColor(ContextCompat.getColor(this,
+                    e.mileageKmpl > 0.0 ? R.color.accent_green : R.color.text_primary));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            title.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            TextView sub = new TextView(this);
+            String costStr = e.costInr > 0.0 ? String.format(Locale.US, " · ₹%.0f", e.costInr) : "";
+            sub.setText(String.format(Locale.US, "%.2f L filled%s", e.liters, costStr));
+            sub.setTextColor(ContextCompat.getColor(this, R.color.text_muted));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            sub.setPadding(0, dp(3), 0, 0);
+
+            card.addView(title);
+            card.addView(sub);
+            card.setOnLongClickListener(v -> {
+                new AlertDialog.Builder(this)
+                        .setTitle("Delete Fuel-Up?")
+                        .setMessage(String.format(Locale.US, "Remove %.2f L at %.1f km?", e.liters, e.odoKm))
+                        .setPositiveButton("Delete", (d, w) -> {
+                            List<FuelLogEntry> cur = loadFuelLogs();
+                            cur.removeIf(item -> item.id.equals(e.id));
+                            saveFuelLogs(cur);
+                            renderFuelLogs();
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                return true;
+            });
+            fuelListContainer.addView(card);
+        }
+    }
+
+    private void showAddFuelDialog() {
+        int pad = dp(16);
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(pad, dp(8), pad, 0);
+
+        EditText edtOdo = new EditText(this);
+        edtOdo.setHint("Odometer (km)");
+        edtOdo.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        float parkedOdo = prefs.getFloat("parked_odo_km", 0f);
+        int savedOdo = prefs.getInt(KEY_ODO_KM, 0);
+        double defaultOdo = parkedOdo > savedOdo ? parkedOdo : savedOdo;
+        if (defaultOdo > 0) {
+            edtOdo.setText(String.format(Locale.US, "%.1f", defaultOdo));
+        }
+
+        EditText edtLiters = new EditText(this);
+        edtLiters.setHint("Fuel filled (Liters, e.g. 5.5)");
+        edtLiters.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+
+        EditText edtCost = new EditText(this);
+        edtCost.setHint("Total cost (₹, optional)");
+        edtCost.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+
+        form.addView(edtOdo);
+        form.addView(edtLiters);
+        form.addView(edtCost);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Log Fuel-Up")
+                .setView(form)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    double odo = parseDoubleSafe(edtOdo.getText().toString());
+                    double liters = parseDoubleSafe(edtLiters.getText().toString());
+                    double cost = parseDoubleSafe(edtCost.getText().toString());
+                    if (odo <= 0 || liters <= 0) {
+                        Toast.makeText(this, "Enter valid ODO and Liters", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    List<FuelLogEntry> cur = loadFuelLogs();
+                    cur.add(new FuelLogEntry(
+                            String.valueOf(System.currentTimeMillis()),
+                            todayStr(),
+                            odo,
+                            liters,
+                            cost,
+                            0.0
+                    ));
+                    saveFuelLogs(cur);
+                    renderFuelLogs();
+                    Toast.makeText(this, "Fuel-up logged", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static double parseDoubleSafe(String raw) {
+        try {
+            return Double.parseDouble(raw.trim());
+        } catch (Exception e) {
+            return 0.0;
+        }
     }
 
     private void appendHistoryEntry(ServiceHistoryEntry entry) {

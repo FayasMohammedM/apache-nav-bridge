@@ -123,6 +123,7 @@ public class BleNavigationService extends Service {
     public static final String EXTRA_ODO_KM = "odo_km";
     public static final String EXTRA_TRIP_A_KM = "trip_a_km";
     public static final String EXTRA_TRIP_B_KM = "trip_b_km";
+    public static final String EXTRA_DTE_KM = "dte_km";
     public static final String EXTRA_IS_CONNECTED = "is_connected";
     public static final String ACTION_RIDE_ARRIVED = "com.apache.navbridge.RIDE_ARRIVED";
     public static final String EXTRA_SUMMARY_DIST_M = "summary_dist_m";
@@ -789,6 +790,7 @@ public class BleNavigationService extends Service {
         bc.putExtra(EXTRA_ODO_KM, telemetry.odoKm);
         bc.putExtra(EXTRA_TRIP_A_KM, telemetry.tripAKm);
         bc.putExtra(EXTRA_TRIP_B_KM, telemetry.tripBKm);
+        bc.putExtra(EXTRA_DTE_KM, telemetry.dteKm);
         sendBroadcast(bc);
     }
 

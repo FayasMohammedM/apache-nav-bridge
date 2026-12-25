@@ -2,6 +2,8 @@ package com.apache.navbridge;
 
 import com.apache.navbridge.manual.ManualChunk;
 import com.apache.navbridge.manual.ManualSearchEngine;
+import com.apache.navbridge.manual.FuelLogEntry;
+import com.apache.navbridge.manual.FuelLogStore;
 import com.apache.navbridge.manual.ServiceHistoryEntry;
 import com.apache.navbridge.manual.ServiceHistoryStore;
 import com.apache.navbridge.nav.MapsNotificationParser;
@@ -201,5 +203,29 @@ public class TvsPacketEncoderTest {
         org.junit.Assert.assertTrue(TvsTelemetryDecoder.decodeInto(wire, snap));
         assertEquals(19502.9, snap.odoKm, 0.05);
         assertEquals(4, snap.fuelBars);
+    }
+
+    @Test
+    public void testFuelLogStoreMileageCalculation() {
+        List<FuelLogEntry> logs = Arrays.asList(
+                new FuelLogEntry("1", "2026-12-01", 19000.0, 6.0, 600.0, 0.0),
+                new FuelLogEntry("2", "2026-12-10", 19225.0, 5.0, 500.0, 0.0),
+                new FuelLogEntry("3", "2026-12-20", 19450.0, 4.5, 450.0, 0.0)
+        );
+        String raw = FuelLogStore.serialize(logs);
+        List<FuelLogEntry> decoded = FuelLogStore.deserialize(raw);
+        assertEquals(3, decoded.size());
+        // Sorted newest ODO first: 19450.0 -> (225 / 4.5) = 50.0 km/L
+        assertEquals(50.0, FuelLogStore.lastMileageKmpl(decoded), 0.01);
+        // Weighted avg: (225 + 225) / (5.0 + 4.5) = 450 / 9.5 = 47.368 km/L
+        assertEquals(47.37, FuelLogStore.averageMileageKmpl(decoded), 0.05);
+    }
+
+    @Test
+    public void testEcoZoneEvaluation() {
+        assertEquals("--", TvsTelemetryDecoder.evaluateEcoZone(1200, 0, 0));
+        assertEquals("ECO", TvsTelemetryDecoder.evaluateEcoZone(4200, 5, 55));
+        assertEquals("LUG", TvsTelemetryDecoder.evaluateEcoZone(2000, 4, 25));
+        assertEquals("HIGH", TvsTelemetryDecoder.evaluateEcoZone(7200, 3, 60));
     }
 }

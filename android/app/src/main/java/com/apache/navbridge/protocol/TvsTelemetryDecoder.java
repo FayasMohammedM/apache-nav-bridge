@@ -92,4 +92,28 @@ public final class TvsTelemetryDecoder {
     private static int s16(int hi, int lo) {
         return (short) ((hi << 8) | lo);
     }
+
+    /**
+     * Classifies current riding efficiency for the 2025 Apache RTR 160 2V:
+     * - "ECO"  : cruising smoothly in 3rd-5th gear in the efficient midrange
+     * - "LUG"  : high gear (>= 3) at low RPM while moving (should downshift)
+     * - "HIGH" : high-revving (> 6,500 RPM)
+     * - "--"   : neutral / stationary / idle
+     */
+    public static String evaluateEcoZone(int rpm, int gear, int speedKmh) {
+        if (gear <= 0 || rpm < 1500) {
+            return "--";
+        }
+        if (rpm > 6500) {
+            return "HIGH";
+        }
+        if (gear >= 3 && speedKmh > 10 && rpm < 2400) {
+            return "LUG";
+        }
+        if ((gear >= 4 && rpm >= 3000 && rpm <= 5500)
+                || (gear == 3 && rpm >= 3000 && rpm <= 4800)) {
+            return "ECO";
+        }
+        return "NORM";
+    }
 }

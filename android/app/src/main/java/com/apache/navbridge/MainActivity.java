@@ -32,8 +32,11 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.apache.navbridge.ble.BleNavigationService;
+import com.apache.navbridge.manual.FuelLogEntry;
+import com.apache.navbridge.manual.FuelLogStore;
 import com.apache.navbridge.protocol.ManeuverType;
 import com.apache.navbridge.protocol.TvsPacketEncoder;
+import com.apache.navbridge.protocol.TvsTelemetryDecoder;
 import com.apache.navbridge.ui.RouteProgressView;
 import com.apache.navbridge.ui.ShiftLightView;
 import com.apache.navbridge.ui.SpeedGaugeView;
@@ -57,6 +60,7 @@ public class MainActivity extends AppCompatActivity {
     private ShiftLightView shiftLightView;
     private SpeedGaugeView speedGaugeView;
     private TextView txtGearBadge;
+    private TextView txtEcoBadge;
     private TextView txtRpmValue;
 
     private LinearLayout navCard;
@@ -93,6 +97,8 @@ public class MainActivity extends AppCompatActivity {
     private ImageButton btnSettings;
 
     private boolean isConnected = false;
+    private double sessionStartOdoKm = 0.0;
+    private int sessionStartDteKm = 0;
     private int currentTestOpcode = ManeuverType.RIGHT.getOpcode();
     private int currentTestNavState = 0x01;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -207,10 +213,19 @@ public class MainActivity extends AppCompatActivity {
                 double odoKm = intent.getDoubleExtra(BleNavigationService.EXTRA_ODO_KM, 0.0);
                 double tripA = intent.getDoubleExtra(BleNavigationService.EXTRA_TRIP_A_KM, 0.0);
                 double tripB = intent.getDoubleExtra(BleNavigationService.EXTRA_TRIP_B_KM, 0.0);
+                int dteKm = intent.getIntExtra(BleNavigationService.EXTRA_DTE_KM, 0);
+
+                if (sessionStartOdoKm <= 0.0 && odoKm > 0.0) {
+                    sessionStartOdoKm = odoKm;
+                }
+                if (sessionStartDteKm <= 0 && dteKm > 0) {
+                    sessionStartDteKm = dteKm;
+                }
 
                 speedGaugeView.setSpeed(speed);
                 shiftLightView.setRpm(rpm);
                 txtGearBadge.setText(gear == 0 ? "N" : String.valueOf(gear));
+                updateEcoBadge(rpm, gear, speed);
                 txtRpmValue.setText(String.format(Locale.US, "%.1fk", rpm / 1000.0));
                 updateFuelBars(fuelBars, true);
                 txtTileBatt.setText(batt > 0 ? String.format(Locale.US, "%.1fV", batt) : "--");
@@ -222,18 +237,32 @@ public class MainActivity extends AppCompatActivity {
                 if (odoKm > 0) {
                     txtOdoReadout.setText(String.format(Locale.US, "ODO: %.1f km", odoKm));
                 }
-                txtTripReadout.setText(String.format(Locale.US, "Trip A: %.1f · Trip B: %.1f km", tripA, tripB));
+                StringBuilder tripSb = new StringBuilder();
+                tripSb.append(String.format(Locale.US, "A: %.1f · B: %.1f", tripA, tripB));
+                if (dteKm > 0) {
+                    tripSb.append(" · DTE: ").append(dteKm).append(" km");
+                    if (sessionStartOdoKm > 0.0 && (odoKm - sessionStartOdoKm) >= 0.5 && sessionStartDteKm > 0) {
+                        int trend = (int) Math.round((dteKm - sessionStartDteKm) + (odoKm - sessionStartOdoKm));
+                        if (trend != 0) {
+                            tripSb.append(trend > 0 ? (" (+" + trend + ")") : (" (" + trend + ")"));
+                        }
+                    }
+                }
+                txtTripReadout.setText(tripSb.toString());
                 updateServiceAlertBadge();
             } else {
+                sessionStartOdoKm = 0.0;
+                sessionStartDteKm = 0;
                 speedGaugeView.setSpeed(0);
                 shiftLightView.setRpm(0);
                 txtGearBadge.setText("N");
+                updateEcoBadge(0, 0, 0);
                 txtRpmValue.setText("0.0k");
                 updateFuelBars(0, false);
                 txtTileBatt.setText("--");
                 txtTileBatt.setTextColor(ContextCompat.getColor(MainActivity.this, R.color.text_primary));
                 txtTileTemp.setText("--");
-                txtTripReadout.setText("Trip A: -- · Trip B: --");
+                updateDisconnectedMileageLabel();
             }
 
             if (hex != null) {
@@ -252,6 +281,7 @@ public class MainActivity extends AppCompatActivity {
         shiftLightView = findViewById(R.id.shiftLightView);
         speedGaugeView = findViewById(R.id.speedGaugeView);
         txtGearBadge = findViewById(R.id.txtGearBadge);
+        txtEcoBadge = findViewById(R.id.txtEcoBadge);
         txtRpmValue = findViewById(R.id.txtRpmValue);
 
         navCard = findViewById(R.id.navCard);
@@ -384,6 +414,9 @@ public class MainActivity extends AppCompatActivity {
         updateThemeToggleIcon();
         updateServiceAlertBadge();
         updateParkedCard();
+        if (!isConnected) {
+            updateDisconnectedMileageLabel();
+        }
         boolean listenerEnabled = NotificationManagerCompat.getEnabledListenerPackages(this)
                 .contains(getPackageName());
         btnNotifSettings.setText(listenerEnabled ? "Maps: Enabled" : "Enable Maps");
@@ -569,6 +602,34 @@ public class MainActivity extends AppCompatActivity {
             permissionLauncher.launch(needed.toArray(new String[0]));
         } else {
             startBleConnect();
+        }
+    }
+
+    private void updateEcoBadge(int rpm, int gear, int speed) {
+        String zone = TvsTelemetryDecoder.evaluateEcoZone(rpm, gear, speed);
+        txtEcoBadge.setText(zone);
+        int colorRes;
+        if ("ECO".equals(zone)) {
+            colorRes = R.color.accent_green;
+        } else if ("LUG".equals(zone)) {
+            colorRes = R.color.accent_amber;
+        } else if ("HIGH".equals(zone)) {
+            colorRes = R.color.accent_red;
+        } else {
+            colorRes = R.color.text_muted;
+        }
+        txtEcoBadge.setTextColor(ContextCompat.getColor(this, colorRes));
+    }
+
+    private void updateDisconnectedMileageLabel() {
+        SharedPreferences prefs = getApplicationContext()
+                .getSharedPreferences("apache_nav_prefs", Context.MODE_PRIVATE);
+        List<FuelLogEntry> logs = FuelLogStore.deserialize(prefs.getString("fuel_log_v1", ""));
+        double avgKmpl = FuelLogStore.averageMileageKmpl(logs);
+        if (avgKmpl > 0.0) {
+            txtTripReadout.setText(String.format(Locale.US, "Avg Mileage: %.1f km/L · Tap for Fuel Log", avgKmpl));
+        } else {
+            txtTripReadout.setText("Trip A: -- · Trip B: -- · DTE: --");
         }
     }
 
